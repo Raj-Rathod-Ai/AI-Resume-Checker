@@ -192,14 +192,58 @@ def _append_link_references(text, links):
 
 
 def _source_links(text):
+    """Extract original URLs once, preferring their visible Markdown labels."""
     links = {}
-    for line in text.splitlines():
-        for match in WEB_URL_PATTERN.finditer(line):
-            url = _normalize_web_url(match.group(0))
-            if not url or url in links:
+    markdown_link = re.compile(
+        r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
+        re.IGNORECASE,
+    )
+    bare_url = re.compile(
+        r"(?<![\w@/])(?:www\.)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[^\s<>\"'\]\)]*)?",
+        re.IGNORECASE,
+    )
+
+    def normalize_source_url(value):
+        url = str(value or "").strip().rstrip(".,;:!?")
+        if not url:
+            return ""
+        if not urlsplit(url).scheme:
+            url = "https://" + url
+        return _normalize_web_url(url)
+
+    for line in str(text or "").splitlines():
+        markdown_spans = []
+        for match in markdown_link.finditer(line):
+            url = normalize_source_url(match.group(2))
+            markdown_spans.append((match.start(), match.end()))
+            if not url:
                 continue
-            label = line[:match.start()].strip(" \t-*•:|")
-            links[url] = label[:80] or "Link"
+
+            label = re.sub(r"[*_]", "", match.group(1)).strip()
+            if label.lower().startswith(("http://", "https://", "www.")):
+                label = line[:match.start()].strip(" \t-*•:|[]()")
+            if not label or label.lower() in {"link", "url", "website"}:
+                host = urlsplit(url).netloc.lower().removeprefix("www.")
+                label = host.split(".")[0].replace("-", " ").title() or "Link"
+            links.setdefault(url, label[:80])
+
+        for pattern in (WEB_URL_PATTERN, bare_url):
+            for match in pattern.finditer(line):
+                if any(left <= match.start() < right for left, right in markdown_spans):
+                    continue
+                url = normalize_source_url(match.group(0))
+                if not url or url in links:
+                    continue
+
+                label = line[:match.start()].strip(" \t-*•:|[]()")
+                label = re.sub(r"[*_]", "", label).strip()
+                if label.lower() in {"link", "url", "website"}:
+                    label = ""
+                if not label:
+                    host = urlsplit(url).netloc.lower().removeprefix("www.")
+                    label = host.split(".")[0].replace("-", " ").title() or "Link"
+                links[url] = label[:80]
+
     return links
 
 
@@ -243,6 +287,12 @@ def _preserve_source_links(source_text, optimized_text):
 
         # Keep the rewritten content and bullet markers, but remove URLs here.
         clean_line = WEB_URL_PATTERN.sub("", line)
+        clean_line = re.sub(
+            r"(?<![\w@/])(?:www\.)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[^\s<>\"'\]\)]*)?",
+            "",
+            clean_line,
+            flags=re.IGNORECASE,
+        )
         clean_line = re.sub(r"\s{2,}", " ", clean_line).strip()
         if clean_line and clean_line not in {"-", "*", "•"}:
             resume_lines.append(clean_line)
