@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import threading
@@ -12,6 +13,8 @@ from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
@@ -201,18 +204,41 @@ def _source_links(text):
 
 
 def _preserve_source_links(source_text, optimized_text):
-    missing = [
-        (label, url)
-        for url, label in _source_links(source_text).items()
-        if url not in optimized_text
+    """Move original resume URLs into one final section.
+
+    The rewrite can omit or relocate links, so the uploaded resume remains the
+    source of truth for both destinations and labels. URLs added by the model
+    are deliberately not carried into the exported resume.
+    """
+    source_links = _source_links(source_text)
+    resume_lines = []
+    in_project_links = False
+
+    for line in str(optimized_text or "").splitlines():
+        heading = _heading_name(line)
+        if heading == "PROJECT LINKS":
+            in_project_links = True
+            continue
+        if in_project_links and heading in RESUME_SECTION_HEADINGS:
+            in_project_links = False
+        if in_project_links:
+            continue
+
+        # Keep the rewritten content and bullet markers, but remove URLs here.
+        clean_line = WEB_URL_PATTERN.sub("", line)
+        clean_line = re.sub(r"\s{2,}", " ", clean_line).strip()
+        if clean_line and clean_line not in {"-", "*", "•"}:
+            resume_lines.append(clean_line)
+
+    resume_body = "\n".join(resume_lines).rstrip()
+    if not source_links:
+        return resume_body
+
+    link_lines = [
+        f"- {label}: {url}"
+        for url, label in source_links.items()
     ]
-    if not missing:
-        return optimized_text
-    if not re.search(r"(?im)^\s*(?:#+\s*)?PROJECT LINKS\s*:?\s*$", optimized_text):
-        optimized_text = optimized_text.rstrip() + "\n\nPROJECT LINKS"
-    return optimized_text.rstrip() + "\n" + "\n".join(
-        f"- {label}: {url}" for label, url in missing
-    )
+    return f"{resume_body}\n\nPROJECT LINKS\n" + "\n".join(link_lines)
 
 
 def _pdf_hyperlinks(reader):
@@ -290,8 +316,9 @@ def get_search(query: str) -> str:
     try:
         # invoke the existing LangChain tool, avoiding direct dependency on its internals
         return str(get_latest_information.invoke({"query": query}))
-    except Exception as e:
-        return f"Search unavailable: {e}"
+    except Exception:
+        logger.exception("Job-detail search failed")
+        return "Search unavailable: external job search could not be completed."
 
 
 def parse_search_results(search_context: str):
@@ -811,7 +838,7 @@ companies: array of objects with company, role, rationale, source_note. Suggest 
 job_description: string
 
 Use the job description if provided, otherwise assess general fit.
-Do not invent facts, achievements, credentials, employers, or skills. Preserve every original HTTP/HTTPS URL and its visible label exactly; keep GitHub, portfolio, and live-demo links in the relevant project entry or a PROJECT LINKS section. Never rewrite, remove, or fabricate a URL.
+Do not invent facts, achievements, credentials, employers, or skills. Do not place URLs inside resume bullets or contact lines. Collect all original HTTP/HTTPS URLs in one final PROJECT LINKS section, preserving each destination and its visible label. Never invent or alter a URL.
 Score consistently using only the five specified category weights; the app sums category scores into ats_score, so do not optimize for a high score. Treat relevant academic/personal projects as valid evidence for entry-level roles and do not heavily penalize lack of paid experience when the role is entry-level. Do not deduct for technologies that are not requested in a supplied job description. When no job description is provided, score general resume readiness and do not claim a precise job-specific keyword match. Give each category rationale grounded in the resume and job description.
 Format optimized_resume using a clean, single-column ATS-friendly resume layout: candidate name and existing contact details first, followed by concise uppercase section headings such as PROFESSIONAL SUMMARY, TECHNICAL SKILLS, EXPERIENCE, PROJECTS, EDUCATION, and CERTIFICATIONS when supported by the source. Use short bullets for accomplishments and preserve all factual details; omit unsupported or empty sections. Do not output LaTeX, Markdown fences, tables, or invented contact details.
 Job title input: {job_title}
@@ -858,7 +885,7 @@ RESUME:
         if not optimized_text:
             rewrite_prompt = f"""Rewrite the resume below into a clear, professional, ATS-friendly resume.
 Do not invent facts, employers, dates, credentials, skills, or achievements.
-Preserve every original HTTP/HTTPS URL and its visible label exactly, including GitHub, portfolio, and live-demo links.
+Collect all original HTTP/HTTPS URLs in one final PROJECT LINKS section, preserving each destination and its visible label.
 Use the same single-column ATS-friendly structure: candidate name and existing contact details first, then concise uppercase section headings, concise bullets, and only sections supported by the source. Return plain text only, not LaTeX, JSON, Markdown fences, or commentary.
 Target job title: {job_title}
 Job description: {job_description}
@@ -875,8 +902,12 @@ Resume:
             raise ValueError("The AI analysis succeeded, but the resume rewrite was blank. Please retry.")
         optimized_text = _preserve_source_links(resume_text, optimized_text)
         parsed["optimized_resume"] = optimized_text
-    except Exception as e:
-        raise HTTPException(502, detail=f"Analysis failed: {e}")
+    except Exception:
+        logger.exception("Resume analysis failed")
+        raise HTTPException(
+            502,
+            detail="Resume analysis failed. Please try again; the uploaded file was not saved.",
+        )
 
     pdf_bytes = create_pdf(optimized_text)
     latex_source = create_latex_resume(optimized_text)
@@ -931,11 +962,14 @@ async def get_latex_resume(request: Request):
 @app.post("/api/email")
 async def email_resume(request: Request):
     _, state = get_session(request)
-    body = await request.json()
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, detail="Send a valid JSON email request.")
     if not isinstance(body, dict):
         raise HTTPException(400, detail="Enter a valid email address.")
     recipient = str(body.get("email", "")).strip()
-    if not recipient or "@" not in recipient:
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", recipient):
         raise HTTPException(400, detail="Enter a valid email address.")
     if not state.get("report") or not state.get("pdf_bytes") or not state.get("latex_source"):
         raise HTTPException(404, detail="Analyze a resume before sending email.")
@@ -947,8 +981,12 @@ async def email_resume(request: Request):
             state["optimized_text"],
             state["latex_source"],
         )
-    except Exception as e:
-        raise HTTPException(502, detail=f"Email sending failed: {e}")
+    except Exception:
+        logger.exception("Resume report email delivery failed")
+        raise HTTPException(
+            502,
+            detail="Email delivery failed. Check the Brevo configuration and try again.",
+        )
     return {"ok": True, "message": "Resume report, PDF, and LaTeX source sent."}
 
 
@@ -994,6 +1032,19 @@ main{max-width:1100px;margin:auto;padding:18px 22px 70px}.hero{padding:36px 0 25
 .score-breakdown span{color:#66758b}
 .preview a{color:#0055aa;overflow-wrap:anywhere}
 </style>
+<style>
+.score-ring{--score-progress:0%;width:132px;height:132px;flex:0 0 132px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(#16a34a var(--score-progress),#e7edf5 0);position:relative;isolation:isolate}
+.score-ring::before{content:"";position:absolute;inset:9px;border-radius:50%;background:#fff;z-index:-1}
+.score-ring__center{display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2;position:relative;z-index:1}
+.score-ring__center strong{font-size:34px;color:#12345a;font-variant-numeric:tabular-nums}
+.score-ring__center span,.score-ring__center small{font-size:11px;color:var(--muted)}
+.download-heading{margin:22px 0 12px;font-size:15px}
+.download-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.download-card{display:flex;flex-direction:column;gap:6px;padding:16px;border-radius:15px;border:1px solid #cbdcf2;background:#f5f9ff;text-decoration:none;color:#17477d;transition:transform .2s ease,border-color .2s ease}
+.download-card:hover{transform:translateY(-2px);border-color:var(--blue)}
+.download-card span{font-size:12px;color:var(--muted)}
+@media(max-width:420px){.score-ring{width:112px;height:112px;flex-basis:112px}}
+</style>
 </head>
 <body>
 <header><div class="brand">Resume <span>Intelligence</span></div><div class="pill">AI career analysis · Secure session</div></header>
@@ -1014,15 +1065,39 @@ main{max-width:1100px;margin:auto;padding:18px 22px 70px}.hero{padding:36px 0 25
 <script>
 
 const form=document.getElementById('analyzeForm');
-form.addEventListener('submit',async(e)=>{e.preventDefault();const file=document.getElementById('resumeFile').files[0];if(!file)return;const fd=new FormData(form);document.getElementById('loading').classList.remove('hidden');let steps=['Reading your resume…','Extracting experience and skills…','Matching your target role…','Building practical recommendations…','Polishing your resume preview…'];let i=0;const ticker=setInterval(()=>{document.getElementById('loadingText').textContent=steps[++i%steps.length]},1700);try{const r=await fetch('/api/analyze',{method:'POST',body:fd});const data=await r.json();if(!r.ok)throw new Error(data.detail||'Analysis failed');clearInterval(ticker);render(data.report);document.getElementById('loading').classList.add('hidden');document.getElementById('results').classList.remove('hidden')}catch(err){clearInterval(ticker);document.getElementById('loading').classList.add('hidden');document.getElementById('workspace').classList.remove('hidden');alert(err.message)}});
+form.addEventListener('submit',async(e)=>{e.preventDefault();const file=document.getElementById('resumeFile').files[0];if(!file)return;const fd=new FormData(form);document.getElementById('loading').classList.remove('hidden');let steps=['Reading your resume…','Extracting experience and skills…','Matching your target role…','Building practical recommendations…','Polishing your resume preview…'];let i=0;const ticker=setInterval(()=>{document.getElementById('loadingText').textContent=steps[++i%steps.length]},1700);try{const r=await fetch('/api/analyze',{method:'POST',body:fd});const data=await r.json();if(!r.ok)throw new Error(data.detail||'Analysis failed');clearInterval(ticker);render(data.report);document.getElementById('loading').classList.add('hidden');document.getElementById('workspace').classList.add('hidden');document.getElementById('results').classList.remove('hidden')}catch(err){clearInterval(ticker);document.getElementById('loading').classList.add('hidden');document.getElementById('workspace').classList.remove('hidden');alert(err.message)}});
 function list(items,cls){const values=Array.isArray(items)?items.filter(x=>String(x??'').trim()):[];return values.length?`<ul class="items ${cls}">${values.map(x=>`<li>${esc(String(x))}</li>`).join('')}</ul>`:`<p class="status">No items were returned for this section.</p>`}
 function esc(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function resumeText(text){const value=String(text);const pattern=/https?:\/\/[^\s<>"']+/gi;let html='',position=0,match;while((match=pattern.exec(value))){let url=match[0],suffix='';while(/[.,;:!?]$/.test(url)){suffix=url.slice(-1)+suffix;url=url.slice(0,-1)}html+=esc(value.slice(position,match.index))+`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>${esc(suffix)}`;position=match.index+match[0].length}return html+esc(value.slice(position))}
 function resumePreview(text){const headings=new Set(['SUMMARY','PROFESSIONAL SUMMARY','SKILLS','TECHNICAL SKILLS','EXPERIENCE','PROFESSIONAL EXPERIENCE','WORK EXPERIENCE','PROJECTS','EDUCATION','CERTIFICATIONS','ACHIEVEMENTS','LEADERSHIP','PUBLICATIONS','AWARDS','PROJECT LINKS']);const lines=String(text||'').split(/\r?\n/).map(line=>line.trim()).filter(Boolean);const headingIndex=lines.findIndex(line=>headings.has(line.replace(/^#+\s*/,'').replace(/:$/,'').trim().toUpperCase()));const header=headingIndex>0?lines.slice(0,headingIndex):[];const body=headingIndex>=0?lines.slice(headingIndex):lines;let html=header.length?`<div class="resume-name">${resumeText(header[0])}</div>${header.slice(1).map(line=>`<div class="resume-contact">${resumeText(line)}</div>`).join('')}`:'';let section='';for(const line of body){const title=line.replace(/^#+\s*/,'').replace(/:$/,'').trim().toUpperCase();if(headings.has(title)){section=title;html+=`<h4 class="resume-section">${esc(title)}</h4>`}else if(/^[-*•]\s/.test(line)){html+=`<div class="resume-bullet">• ${resumeText(line.slice(2))}</div>`}else if(section==='TECHNICAL SKILLS'&&line.includes(':')){const i=line.indexOf(':');html+=`<div class="resume-line"><strong>${resumeText(line.slice(0,i+1))}</strong>${resumeText(line.slice(i+1))}</div>`}else if(['EXPERIENCE','PROFESSIONAL EXPERIENCE','WORK EXPERIENCE','PROJECTS','EDUCATION','CERTIFICATIONS'].includes(section)){html+=`<div class="resume-entry">${resumeText(line)}</div>`}else{html+=`<div class="resume-line">${resumeText(line)}</div>`}}return html||'No optimized resume preview was returned.'}
 function scoreBreakdown(data){if(!data||typeof data!=='object'||Array.isArray(data)||!Object.keys(data).length)return '<p class="status">Weighted category details are unavailable for this estimate.</p>';const rows=Object.values(data).map(item=>`<li><strong>${esc(item.label||'Category')}: ${Number(item.score)||0}/${Number(item.maximum)||0}</strong><span>${esc(item.rationale||'')}</span></li>`).join('');return rows?`<ul class="score-breakdown">${rows}</ul>`:'<p class="status">Weighted category details are unavailable for this estimate.</p>'}
 function searchResults(items){const results=Array.isArray(items)?items:[];return results.length?`<ul class="items plain">${results.map(item=>`<li><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.title||item.url)}</a>${item.summary?`<div>${esc(item.summary)}</div>`:''}</li>`).join('')}</ul>`:''}
-function render(report){const companies=Array.isArray(report.companies)?report.companies:[];const titles=Array.isArray(report.best_fit_titles)?report.best_fit_titles:[];const skills=Array.isArray(report.skills)?report.skills:[];const score=Math.max(0,Math.min(100,Number(report.ats_score)||0));const chips=(items,empty)=>items.length?items.map(t=>`<span class="role">${esc(String(t))}</span>`).join(''):`<p class="status">${empty}</p>`;let html=`<div class="panel reveal"><div style="display:flex;align-items:center;gap:24px;flex-wrap:wrap"><div style="width:116px;height:116px;border-radius:50%;border:9px solid #e5edf7;display:flex;flex-direction:column;align-items:center;justify-content:center;box-sizing:border-box"><strong style="font-size:30px;color:#12345a">${score}</strong><small style="font-size:11px">ATS estimate</small></div><div class="scoretext"><h3>Resume snapshot</h3><p>${esc(report.score_explanation||'Resume quality estimate based on submitted content.')}</p>${scoreBreakdown(report.score_breakdown)}</div></div></div><div class="section"><h3>What is working</h3>${list(report.good_points,'good')}</div><div class="section"><h3>Problems to address</h3>${list(report.problems,'bad')}</div><div class="section"><h3>Recommended improvements</h3>${list(report.improvements,'improve')}</div><div class="section"><h3>Best-fit roles</h3><div class="rolelist">${chips(titles,'No role matches were returned for this analysis.')}</div></div><div class="section"><h3>Skills identified</h3><div class="rolelist">${chips(skills,'No skills were identified in the returned analysis.')}</div></div><div class="section"><h3>Job-detail search results</h3><p class="status">${esc(report.job_search_status||'Search status unavailable.')}</p>${searchResults(report.job_search_results)}</div><div class="section"><h3>Hiring-company leads</h3><p class="status">These are suggestions to investigate, not verified live vacancies.</p>${companies.length?companies.map(c=>`<div class="company"><strong>${esc(c.company||'Company')}</strong> · ${esc(c.role||'Suggested role')}<p>${esc(c.rationale||'')}</p><small>${esc(c.source_note||'')}</small></div>`).join(''):'<p class="status">No company leads were returned for this analysis.</p>'}</div></div><div class="panel"><h2>Optimized resume preview</h2><div class="preview">${resumePreview(report.optimized_resume)}</div><a class="btn" href="/api/resume.pdf" style="display:inline-block;text-decoration:none;margin-top:18px">Download optimized PDF</a><a class="btn" href="/api/resume.tex" style="display:inline-block;text-decoration:none;margin:18px 0 0 10px">Download LaTeX source</a></div><div class="panel"><h2>Send your report</h2><p class="status">Email the analysis, optimized resume, PDF and LaTeX source to yourself.</p><div class="emailrow"><input id="emailInput" type="email" placeholder="you@example.com"><button class="btn" onclick="sendEmail()">Send report & files</button></div><div id="emailStatus" class="status"></div></div><button class="btn" onclick="resetUI()">Analyze another resume</button>`;
-document.getElementById('results').innerHTML=html}
+function render(report){
+  const companies=Array.isArray(report.companies)?report.companies:[];
+  const titles=Array.isArray(report.best_fit_titles)?report.best_fit_titles:[];
+  const skills=Array.isArray(report.skills)?report.skills:[];
+  const score=Math.max(0,Math.min(100,Number(report.ats_score)||0));
+  const chips=(items,empty)=>items.length?items.map(item=>`<span class="role">${esc(String(item))}</span>`).join(''):`<p class="status">${empty}</p>`;
+  const circle=`<div class="score-ring" role="img" aria-label="Estimated ATS score: ${score} out of 100" style="--score-progress:${score}%">
+    <div class="score-ring__center"><strong>${score}</strong><span>out of 100</span><small>ATS estimate</small></div>
+  </div>`;
+  const files=`<div class="download-grid" aria-label="Generated resume files">
+    <a class="download-card" href="/api/resume.pdf" download="optimized_resume.pdf"><strong>Download PDF</strong><span>Ready to share or print</span></a>
+    <a class="download-card" href="/api/resume.tex" download="optimized_resume.tex"><strong>Download LaTeX</strong><span>Editable source document</span></a>
+  </div>`;
+  let html=`<div class="panel reveal"><div class="scoreline">${circle}<div class="scoretext"><h3>Resume snapshot</h3><p>${esc(report.score_explanation||'Resume quality estimate based on submitted content.')}</p>${scoreBreakdown(report.score_breakdown)}</div></div></div>
+    <div class="section"><h3>What is working</h3>${list(report.good_points,'good')}</div>
+    <div class="section"><h3>Problems to address</h3>${list(report.problems,'bad')}</div>
+    <div class="section"><h3>Recommended improvements</h3>${list(report.improvements,'improve')}</div>
+    <div class="section"><h3>Best-fit roles</h3><div class="rolelist">${chips(titles,'No role matches were returned for this analysis.')}</div></div>
+    <div class="section"><h3>Skills identified</h3><div class="rolelist">${chips(skills,'No skills were identified in the returned analysis.')}</div></div>
+    <div class="section"><h3>Job-detail search results</h3><p class="status">${esc(report.job_search_status||'Search status unavailable.')}</p>${searchResults(report.job_search_results)}</div>
+    <div class="section"><h3>Hiring-company leads</h3><p class="status">These are suggestions to investigate, not verified live vacancies.</p>${companies.length?companies.map(company=>`<div class="company"><strong>${esc(company.company||'Company')}</strong> · ${esc(company.role||'Suggested role')}<p>${esc(company.rationale||'')}</p><small>${esc(company.source_note||'')}</small></div>`).join(''):'<p class="status">No company leads were returned for this analysis.</p>'}</div>
+    <div class="panel"><h2>Optimized resume preview</h2><div class="preview">${resumePreview(report.optimized_resume)}</div><h3 class="download-heading">Your optimized files</h3>${files}</div>
+    <div class="panel"><h2>Send your report</h2><p class="status">Email the analysis, optimized resume, PDF and LaTeX source to yourself.</p><div class="emailrow"><input id="emailInput" type="email" placeholder="you@example.com" autocomplete="email"><button class="btn" onclick="sendEmail()">Send report & files</button></div><div id="emailStatus" class="status" role="status" aria-live="polite"></div></div>
+    <button class="btn" onclick="resetUI()">Analyze another resume</button>`;
+  document.getElementById('results').innerHTML=html;
+}
 async function sendEmail(){const email=document.getElementById('emailInput').value;const s=document.getElementById('emailStatus');s.textContent='Sending via Brevo…';try{const r=await fetch('/api/email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Failed');s.textContent=d.message}catch(e){s.textContent=e.message}}
 function resetUI(){document.getElementById('results').classList.add('hidden');document.getElementById('results').innerHTML='';document.getElementById('workspace').classList.remove('hidden');form.reset()}
 </script>
