@@ -201,18 +201,42 @@ def _source_links(text):
 
 
 def _preserve_source_links(source_text, optimized_text):
-    missing = [
-        (label, url)
-        for url, label in _source_links(source_text).items()
-        if url not in optimized_text
+    """Keep the rewrite clean and collect every source URL at the end.
+
+    The model may move links around or drop some while rewriting. Rebuilding this
+    section from the uploaded document preserves the original destinations and
+    labels without trusting newly generated URLs.
+    """
+    source_links = _source_links(source_text)
+    resume_lines = []
+    in_project_links = False
+
+    for line in str(optimized_text or "").splitlines():
+        heading = _heading_name(line)
+        if heading == "PROJECT LINKS":
+            in_project_links = True
+            continue
+        if in_project_links and heading in RESUME_SECTION_HEADINGS:
+            in_project_links = False
+        if in_project_links:
+            continue
+
+        # Links belong in the final reference section, not scattered through
+        # rewritten bullets or contact lines.
+        clean_line = WEB_URL_PATTERN.sub("", line)
+        clean_line = re.sub(r"\\s{2,}", " ", clean_line).strip(" \\t-*•:|")
+        if clean_line:
+            resume_lines.append(clean_line)
+
+    resume_body = "\\n".join(resume_lines).rstrip()
+    if not source_links:
+        return resume_body
+
+    link_lines = [
+        f"- {label}: {url}"
+        for url, label in source_links.items()
     ]
-    if not missing:
-        return optimized_text
-    if not re.search(r"(?im)^\s*(?:#+\s*)?PROJECT LINKS\s*:?\s*$", optimized_text):
-        optimized_text = optimized_text.rstrip() + "\n\nPROJECT LINKS"
-    return optimized_text.rstrip() + "\n" + "\n".join(
-        f"- {label}: {url}" for label, url in missing
-    )
+    return f"{resume_body}\\n\\nPROJECT LINKS\\n" + "\\n".join(link_lines)
 
 
 def _pdf_hyperlinks(reader):
@@ -811,7 +835,7 @@ companies: array of objects with company, role, rationale, source_note. Suggest 
 job_description: string
 
 Use the job description if provided, otherwise assess general fit.
-Do not invent facts, achievements, credentials, employers, or skills. Preserve every original HTTP/HTTPS URL and its visible label exactly; keep GitHub, portfolio, and live-demo links in the relevant project entry or a PROJECT LINKS section. Never rewrite, remove, or fabricate a URL.
+Do not invent facts, achievements, credentials, employers, or skills. Do not place URLs inside resume bullets or contact lines. Collect all original HTTP/HTTPS URLs in one final PROJECT LINKS section, preserving each destination and its visible label. Never invent or alter a URL.
 Score consistently using only the five specified category weights; the app sums category scores into ats_score, so do not optimize for a high score. Treat relevant academic/personal projects as valid evidence for entry-level roles and do not heavily penalize lack of paid experience when the role is entry-level. Do not deduct for technologies that are not requested in a supplied job description. When no job description is provided, score general resume readiness and do not claim a precise job-specific keyword match. Give each category rationale grounded in the resume and job description.
 Format optimized_resume using a clean, single-column ATS-friendly resume layout: candidate name and existing contact details first, followed by concise uppercase section headings such as PROFESSIONAL SUMMARY, TECHNICAL SKILLS, EXPERIENCE, PROJECTS, EDUCATION, and CERTIFICATIONS when supported by the source. Use short bullets for accomplishments and preserve all factual details; omit unsupported or empty sections. Do not output LaTeX, Markdown fences, tables, or invented contact details.
 Job title input: {job_title}
@@ -858,7 +882,7 @@ RESUME:
         if not optimized_text:
             rewrite_prompt = f"""Rewrite the resume below into a clear, professional, ATS-friendly resume.
 Do not invent facts, employers, dates, credentials, skills, or achievements.
-Preserve every original HTTP/HTTPS URL and its visible label exactly, including GitHub, portfolio, and live-demo links.
+Collect all original HTTP/HTTPS URLs in one final PROJECT LINKS section, preserving each destination and its visible label.
 Use the same single-column ATS-friendly structure: candidate name and existing contact details first, then concise uppercase section headings, concise bullets, and only sections supported by the source. Return plain text only, not LaTeX, JSON, Markdown fences, or commentary.
 Target job title: {job_title}
 Job description: {job_description}
@@ -1014,7 +1038,7 @@ main{max-width:1100px;margin:auto;padding:18px 22px 70px}.hero{padding:36px 0 25
 <script>
 
 const form=document.getElementById('analyzeForm');
-form.addEventListener('submit',async(e)=>{e.preventDefault();const file=document.getElementById('resumeFile').files[0];if(!file)return;const fd=new FormData(form);document.getElementById('loading').classList.remove('hidden');let steps=['Reading your resume…','Extracting experience and skills…','Matching your target role…','Building practical recommendations…','Polishing your resume preview…'];let i=0;const ticker=setInterval(()=>{document.getElementById('loadingText').textContent=steps[++i%steps.length]},1700);try{const r=await fetch('/api/analyze',{method:'POST',body:fd});const data=await r.json();if(!r.ok)throw new Error(data.detail||'Analysis failed');clearInterval(ticker);render(data.report);document.getElementById('loading').classList.add('hidden');document.getElementById('results').classList.remove('hidden')}catch(err){clearInterval(ticker);document.getElementById('loading').classList.add('hidden');document.getElementById('workspace').classList.remove('hidden');alert(err.message)}});
+form.addEventListener('submit',async(e)=>{e.preventDefault();const file=document.getElementById('resumeFile').files[0];if(!file)return;const fd=new FormData(form);document.getElementById('loading').classList.remove('hidden');let steps=['Reading your resume…','Extracting experience and skills…','Matching your target role…','Building practical recommendations…','Polishing your resume preview…'];let i=0;const ticker=setInterval(()=>{document.getElementById('loadingText').textContent=steps[++i%steps.length]},1700);try{const r=await fetch('/api/analyze',{method:'POST',body:fd});const data=await r.json();if(!r.ok)throw new Error(data.detail||'Analysis failed');clearInterval(ticker);render(data.report);document.getElementById('loading').classList.add('hidden');document.getElementById('workspace').classList.add('hidden');document.getElementById('results').classList.remove('hidden')}catch(err){clearInterval(ticker);document.getElementById('loading').classList.add('hidden');document.getElementById('workspace').classList.remove('hidden');alert(err.message)}});
 function list(items,cls){const values=Array.isArray(items)?items.filter(x=>String(x??'').trim()):[];return values.length?`<ul class="items ${cls}">${values.map(x=>`<li>${esc(String(x))}</li>`).join('')}</ul>`:`<p class="status">No items were returned for this section.</p>`}
 function esc(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function resumeText(text){const value=String(text);const pattern=/https?:\/\/[^\s<>"']+/gi;let html='',position=0,match;while((match=pattern.exec(value))){let url=match[0],suffix='';while(/[.,;:!?]$/.test(url)){suffix=url.slice(-1)+suffix;url=url.slice(0,-1)}html+=esc(value.slice(position,match.index))+`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>${esc(suffix)}`;position=match.index+match[0].length}return html+esc(value.slice(position))}
