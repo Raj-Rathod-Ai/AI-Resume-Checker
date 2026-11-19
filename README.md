@@ -311,8 +311,9 @@ PYTHONDONTWRITEBYTECODE=1 uvicorn app:app --host 0.0.0.0 --port $PORT
 
 4. Configure CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN as service environment variables.
 5. Add TAVILY_API_KEY and the Brevo settings only when those integrations are needed.
-6. Set COOKIE_SECURE=true when the service is behind HTTPS.
-7. Run one application process unless session state is moved to shared storage.
+6. Set the Render health check path to `/health`; the endpoint returns a small JSON readiness response.
+7. Set COOKIE_SECURE=true when the service is behind HTTPS.
+8. Run one application process unless session state is moved to shared storage.
 
 No persistent disk or database is required for the web app's current session-based flow. Uploaded bytes and generated outputs remain in memory, and state is cleared when a session expires or the process restarts.
 
