@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import threading
@@ -12,6 +13,8 @@ from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
@@ -201,11 +204,11 @@ def _source_links(text):
 
 
 def _preserve_source_links(source_text, optimized_text):
-    """Keep the rewrite clean and collect every source URL at the end.
+    """Move original resume URLs into one final section.
 
-    The model may move links around or drop some while rewriting. Rebuilding this
-    section from the uploaded document preserves the original destinations and
-    labels without trusting newly generated URLs.
+    The rewrite can omit or relocate links, so the uploaded resume remains the
+    source of truth for both destinations and labels. URLs added by the model
+    are deliberately not carried into the exported resume.
     """
     source_links = _source_links(source_text)
     resume_lines = []
@@ -221,14 +224,13 @@ def _preserve_source_links(source_text, optimized_text):
         if in_project_links:
             continue
 
-        # Links belong in the final reference section, not scattered through
-        # rewritten bullets or contact lines.
+        # Keep the rewritten content and bullet markers, but remove URLs here.
         clean_line = WEB_URL_PATTERN.sub("", line)
-        clean_line = re.sub(r"\\s{2,}", " ", clean_line).strip(" \\t-*•:|")
-        if clean_line:
+        clean_line = re.sub(r"\s{2,}", " ", clean_line).strip()
+        if clean_line and clean_line not in {"-", "*", "•"}:
             resume_lines.append(clean_line)
 
-    resume_body = "\\n".join(resume_lines).rstrip()
+    resume_body = "\n".join(resume_lines).rstrip()
     if not source_links:
         return resume_body
 
@@ -236,7 +238,7 @@ def _preserve_source_links(source_text, optimized_text):
         f"- {label}: {url}"
         for url, label in source_links.items()
     ]
-    return f"{resume_body}\\n\\nPROJECT LINKS\\n" + "\\n".join(link_lines)
+    return f"{resume_body}\n\nPROJECT LINKS\n" + "\n".join(link_lines)
 
 
 def _pdf_hyperlinks(reader):
@@ -314,8 +316,9 @@ def get_search(query: str) -> str:
     try:
         # invoke the existing LangChain tool, avoiding direct dependency on its internals
         return str(get_latest_information.invoke({"query": query}))
-    except Exception as e:
-        return f"Search unavailable: {e}"
+    except Exception:
+        logger.exception("Job-detail search failed")
+        return "Search unavailable: external job search could not be completed."
 
 
 def parse_search_results(search_context: str):
@@ -899,8 +902,12 @@ Resume:
             raise ValueError("The AI analysis succeeded, but the resume rewrite was blank. Please retry.")
         optimized_text = _preserve_source_links(resume_text, optimized_text)
         parsed["optimized_resume"] = optimized_text
-    except Exception as e:
-        raise HTTPException(502, detail=f"Analysis failed: {e}")
+    except Exception:
+        logger.exception("Resume analysis failed")
+        raise HTTPException(
+            502,
+            detail="Resume analysis failed. Please try again; the uploaded file was not saved.",
+        )
 
     pdf_bytes = create_pdf(optimized_text)
     latex_source = create_latex_resume(optimized_text)
@@ -955,11 +962,14 @@ async def get_latex_resume(request: Request):
 @app.post("/api/email")
 async def email_resume(request: Request):
     _, state = get_session(request)
-    body = await request.json()
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, detail="Send a valid JSON email request.")
     if not isinstance(body, dict):
         raise HTTPException(400, detail="Enter a valid email address.")
     recipient = str(body.get("email", "")).strip()
-    if not recipient or "@" not in recipient:
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", recipient):
         raise HTTPException(400, detail="Enter a valid email address.")
     if not state.get("report") or not state.get("pdf_bytes") or not state.get("latex_source"):
         raise HTTPException(404, detail="Analyze a resume before sending email.")
@@ -971,8 +981,12 @@ async def email_resume(request: Request):
             state["optimized_text"],
             state["latex_source"],
         )
-    except Exception as e:
-        raise HTTPException(502, detail=f"Email sending failed: {e}")
+    except Exception:
+        logger.exception("Resume report email delivery failed")
+        raise HTTPException(
+            502,
+            detail="Email delivery failed. Check the Brevo configuration and try again.",
+        )
     return {"ok": True, "message": "Resume report, PDF, and LaTeX source sent."}
 
 
