@@ -1032,6 +1032,19 @@ main{max-width:1100px;margin:auto;padding:18px 22px 70px}.hero{padding:36px 0 25
 .score-breakdown span{color:#66758b}
 .preview a{color:#0055aa;overflow-wrap:anywhere}
 </style>
+<style>
+.score-ring{--score-progress:0%;width:132px;height:132px;flex:0 0 132px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(#16a34a var(--score-progress),#e7edf5 0);position:relative;isolation:isolate}
+.score-ring::before{content:"";position:absolute;inset:9px;border-radius:50%;background:#fff;z-index:-1}
+.score-ring__center{display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2;position:relative;z-index:1}
+.score-ring__center strong{font-size:34px;color:#12345a;font-variant-numeric:tabular-nums}
+.score-ring__center span,.score-ring__center small{font-size:11px;color:var(--muted)}
+.download-heading{margin:22px 0 12px;font-size:15px}
+.download-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.download-card{display:flex;flex-direction:column;gap:6px;padding:16px;border-radius:15px;border:1px solid #cbdcf2;background:#f5f9ff;text-decoration:none;color:#17477d;transition:transform .2s ease,border-color .2s ease}
+.download-card:hover{transform:translateY(-2px);border-color:var(--blue)}
+.download-card span{font-size:12px;color:var(--muted)}
+@media(max-width:420px){.score-ring{width:112px;height:112px;flex-basis:112px}}
+</style>
 </head>
 <body>
 <header><div class="brand">Resume <span>Intelligence</span></div><div class="pill">AI career analysis · Secure session</div></header>
