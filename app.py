@@ -1062,6 +1062,11 @@ async def email_resume(request: Request):
     return {"ok": True, "message": "Resume report, PDF, and LaTeX source sent."}
 
 
+@app.head("/")
+async def root_health_check():
+    return Response(status_code=200)
+
+
 @app.get("/", response_class=HTMLResponse)
 async def home(request: Request):
     sid = create_session(request.cookies.get("resume_session"))
