@@ -151,6 +151,8 @@ Each category is normalized to its allowed range. The displayed total is the sum
 - The PDF is created with ReportLab, uses A4 page layout, and includes clickable HTTP/HTTPS links.
 - The .tex endpoint returns LaTeX source using a single-column, Helvetica-based template, blue section headings, compact bullets, and hyperref links.
 - Source URLs detected in the original resume are consolidated into the final PROJECT LINKS section. The application does not rely on links invented by the rewrite model.
+- Markdown headings, bold markers, and Markdown link syntax are cleaned before the browser preview and document exports.
+- Email delivery through Brevo attaches the PDF and a plain-text copy of the LaTeX source named `optimized_resume_latex.txt`. Brevo accepts `.txt` but rejects `.tex`; the browser download remains `optimized_resume.tex`.
 - Generated web files are served from memory and are available only while the browser session remains active.
 
 ### Session behavior
