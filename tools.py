@@ -26,7 +26,7 @@ model = ChatCloudflareWorkersAI(
     api_token=os.getenv("CLOUDFLARE_API_TOKEN"),
     model=os.getenv(
         "CLOUDFLARE_MODEL",
-        "@cf/qwen/qwen3-30b-a3b-fp8"
+        "@cf/google/gemma-4-26b-a4b-it"
     )
 )
 
