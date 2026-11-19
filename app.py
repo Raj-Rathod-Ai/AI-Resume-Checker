@@ -433,6 +433,42 @@ def parse_search_results(search_context: str):
     return parsed_results
 
 
+
+class ModelUpstreamError(RuntimeError):
+    """Raised when the configured model provider cannot complete a request."""
+
+
+def invoke_model_with_retry(prompt: str, attempts: int = 3):
+    """Retry transient Cloudflare/network failures with short exponential backoff."""
+    last_error = None
+    for attempt in range(attempts):
+        try:
+            return model.invoke(prompt)
+        except Exception as exc:
+            last_error = exc
+            message = str(exc).lower()
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            transient = (
+                status_code in {408, 425, 429, 500, 502, 503, 504}
+                or any(token in message for token in (
+                    "request timeout", "timed out", "timeout",
+                    "temporarily unavailable", "rate limit",
+                    "502 bad gateway", "503 service unavailable",
+                    "504 gateway timeout",
+                ))
+            )
+            if not transient or attempt == attempts - 1:
+                break
+            delay = min(2 ** attempt, 4)
+            logger.warning(
+                "Transient model provider error (attempt %s/%s); retrying in %ss: %s",
+                attempt + 1, attempts, delay, exc,
+            )
+            time.sleep(delay)
+
+    raise ModelUpstreamError(str(last_error or "Model provider request failed")) from last_error
+
+
 def parse_json_response(content):
     """Robustly extract a JSON object from text/list/dict model responses."""
     if isinstance(content, list):
@@ -880,8 +916,6 @@ async def analyze(request: Request, resume_file: UploadFile = File(...), job_des
     resume_text = extract_text(filename, data).strip()
     if len(resume_text) < 80:
         raise HTTPException(400, detail="Could not extract enough text. Use a text-based PDF or DOCX.")
-    consume_quota(sid)
-
     search_context = ""
     job_search_results = []
     job_search_status = "Add a target title or job description to search for job details."
@@ -928,11 +962,11 @@ RESUME:
 {resume_text}
 """
     try:
-        parsed = parse_json_response(model_content(model.invoke(prompt)))
+        parsed = parse_json_response(model_content(invoke_model_with_retry(prompt)))
 
         if not isinstance(parsed, dict):
             retry_prompt = prompt + "\n\nReturn one complete valid JSON object only. No Markdown fences or commentary."
-            parsed = parse_json_response(model_content(model.invoke(retry_prompt)))
+            parsed = parse_json_response(model_content(invoke_model_with_retry(retry_prompt)))
 
         if not isinstance(parsed, dict):
             raise ValueError("The model did not return a valid JSON object after retry. Try again.")
@@ -948,7 +982,7 @@ RESUME:
         )
         if any(not parsed[key] for key in required_sections):
             retry_prompt = prompt + "\n\nYour previous response omitted one or more required report fields. Return a complete JSON object with all analysis arrays, every weighted score_breakdown category and rationale, ats_score equal to the sum of category scores, and optimized_resume. Do not invent facts. If no company leads can be supported, return an empty companies array."
-            retry_parsed = parse_json_response(model_content(model.invoke(retry_prompt)))
+            retry_parsed = parse_json_response(model_content(invoke_model_with_retry(retry_prompt)))
             if not isinstance(retry_parsed, dict):
                 raise ValueError("The model returned an incomplete analysis. Please retry.")
             retry_parsed = normalize_analysis_report(retry_parsed, job_description, job_title)
@@ -971,7 +1005,7 @@ Job description: {job_description}
 Resume:
 {resume_text}
 """
-            optimized_text = model_content(model.invoke(rewrite_prompt)).strip()
+            optimized_text = model_content(invoke_model_with_retry(rewrite_prompt)).strip()
             optimized_text = re.sub(r"^```\s*", "", optimized_text)
             optimized_text = re.sub(r"\s*```$", "", optimized_text).strip()
             if optimized_text:
@@ -982,12 +1016,20 @@ Resume:
         optimized_text = _clean_resume_markup(optimized_text)
         optimized_text = _preserve_source_links(resume_text, optimized_text)
         parsed["optimized_resume"] = optimized_text
-    except Exception:
+    except ModelUpstreamError as exc:
+        logger.exception("Cloudflare model request failed after retries")
+        raise HTTPException(
+            status_code=504,
+            detail="The AI provider is taking too long to respond. Please wait a few seconds and try again. Your resume was not saved.",
+        ) from exc
+    except Exception as exc:
         logger.exception("Resume analysis failed")
         raise HTTPException(
-            502,
-            detail="Resume analysis failed. Please try again; the uploaded file was not saved.",
-        )
+            status_code=502,
+            detail="Resume analysis failed unexpectedly. Please try again; the uploaded file was not saved.",
+        ) from exc
+
+    consume_quota(sid)
 
     pdf_bytes = create_pdf(optimized_text)
     latex_source = create_latex_resume(optimized_text)
@@ -1102,7 +1144,7 @@ UI = r"""<!doctype html>
 <style>
 :root{--blue:#2563eb;--blue2:#60a5fa;--green:#16a34a;--yellow:#f59e0b;--red:#dc2626;--ink:#14243a;--muted:#66758b;--paper:#f8fbff}
 *{box-sizing:border-box}body{margin:0;color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Arial;background:radial-gradient(ellipse at 12% 0%,#dbeafe 0,transparent 42%),radial-gradient(ellipse at 88% 15%,#dcfce7 0,transparent 35%),#f8fbff;min-height:100vh}
-header{max-width:1100px;margin:auto;padding:28px 22px 10px;display:flex;justify-content:space-between;align-items:center}.brand{font-weight:800;letter-spacing:-.04em;font-size:22px}.brand span{color:var(--blue)}.pill{border:1px solid #c9d9ef;background:#ffffffaa;border-radius:99px;padding:9px 14px;color:#47617d;font-size:12px}
+header{max-width:1100px;margin:auto;padding:28px 22px 10px;display:flex;justify-content:space-between;align-items:center;gap:18px}.brand{font-weight:800;letter-spacing:-.04em;font-size:22px}.brand span{color:var(--blue)}.brand-row{display:flex;align-items:center;gap:12px}.brand-mark{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:linear-gradient(135deg,#2563eb,#60a5fa);color:#fff;font-weight:900;letter-spacing:-.06em;box-shadow:0 8px 18px #2563eb30}.brand-links,.footer-links{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap}.brand-links a,.footer-links a{color:#31577e;text-decoration:none;font-size:12px;font-weight:700;padding:8px 10px;border:1px solid #dce7f4;border-radius:999px;background:#ffffffb8}.brand-links a:hover,.footer-links a:hover{color:var(--blue);border-color:#9fc0ed}.footer-links{margin-top:14px}.footer-links a{background:transparent}.footer-note{margin-top:12px}@media(max-width:650px){header{align-items:flex-start;gap:14px;flex-direction:column}.brand-links{justify-content:flex-start}.brand-links a{padding:7px 9px}}.pill{border:1px solid #c9d9ef;background:#ffffffaa;border-radius:99px;padding:9px 14px;color:#47617d;font-size:12px}
 main{max-width:1100px;margin:auto;padding:18px 22px 70px}.hero{padding:36px 0 25px;max-width:760px}.eyebrow{color:var(--blue);font-size:12px;letter-spacing:.14em;font-weight:800;text-transform:uppercase}.hero h1{font-size:clamp(32px,5vw,56px);line-height:1.05;letter-spacing:-.055em;margin:12px 0}.hero p{color:var(--muted);font-size:16px;line-height:1.7}
 .panel{background:#ffffffd9;border:1px solid #e3ebf6;border-radius:25px;box-shadow:0 18px 55px #153b6810;padding:25px;backdrop-filter:blur(12px);margin:20px 0}.panel h2{margin:0 0 18px;letter-spacing:-.03em}.formline{display:flex;gap:14px;flex-wrap:wrap}.field{flex:1;min-width:220px}.field label{display:block;font-size:12px;font-weight:700;color:#53667e;margin:0 0 8px}.field input,.field textarea{width:100%;border:1px solid #d7e2ef;border-radius:14px;background:white;padding:13px 14px;font:inherit;color:var(--ink);outline:none}.field input:focus,.field textarea:focus{border-color:var(--blue);box-shadow:0 0 0 4px #2563eb14}.field textarea{min-height:130px;resize:vertical}.upload{display:block;border:1.5px dashed #a9c4e7;border-radius:18px;padding:22px;text-align:center;background:#f5faff;color:#49627f;transition:.2s}.upload:hover{border-color:var(--blue);transform:translateY(-2px)}.upload input{display:block;margin:14px auto 0;max-width:100%}.btn{border:0;background:linear-gradient(120deg,#2563eb,#55a3f4);color:white;border-radius:14px;padding:14px 20px;font-weight:800;cursor:pointer;box-shadow:0 10px 24px #2563eb30;transition:.2s}.btn:hover{transform:translateY(-2px);box-shadow:0 15px 30px #2563eb36}.btn:disabled{opacity:.55;cursor:wait;transform:none}.status{color:var(--muted);font-size:13px;margin-top:14px}.hidden{display:none}.results{animation:appear .55s ease both}.scoreline{display:flex;align-items:center;gap:24px;flex-wrap:wrap;padding:12px 0 20px}.score{width:132px;height:132px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--green) var(--pct),#e7edf5 0);position:relative}.score:before{content:"";position:absolute;inset:9px;border-radius:50%;background:white}.score strong,.score small{position:relative;z-index:1}.score strong{font-size:34px}.score small{font-size:12px;color:var(--muted);display:block}.scoretext{flex:1;min-width:220px}.scoretext h3{margin:0 0 6px}.scoretext p{color:var(--muted);line-height:1.6;margin:0}.section{margin:24px 0}.section h3{font-size:17px;margin:0 0 12px}.items{list-style:none;margin:0;padding:0}.items li{padding:13px 15px;margin:9px 0;border-radius:14px;line-height:1.55;animation:slide .4s ease both}.good li{background:#e9f9ef;border-left:4px solid #22c55e;color:#165b35}.bad li{background:#fff0f0;border-left:4px solid #ef4444;color:#8a2323}.improve li{background:#fff8df;border-left:4px solid #eab308;color:#725100}.plain li{background:#f1f6ff;border-left:4px solid #60a5fa;color:#24466d}.rolelist{display:flex;gap:9px;flex-wrap:wrap}.role{background:#eaf2ff;border:1px solid #c9ddff;border-radius:99px;padding:9px 13px;color:#25528c;font-weight:700;font-size:13px}.company{padding:16px 0;border-bottom:1px solid #e5edf6}.company:last-child{border:0}.company strong{font-size:15px}.company p{margin:6px 0;color:var(--muted);line-height:1.55}.preview{background:white;border:1px solid #e4ebf4;border-radius:18px;padding:26px;max-height:600px;overflow:auto;white-space:pre-wrap;font-family:Georgia,serif;line-height:1.55}.preview h4{font-family:Inter,system-ui;font-size:12px;letter-spacing:.12em;color:#3266a3;margin:24px 0 8px}.emailrow{display:flex;gap:12px;flex-wrap:wrap}.emailrow input{flex:1;min-width:200px;border:1px solid #d7e2ef;border-radius:14px;padding:13px;font:inherit}.loading{display:flex;gap:12px;align-items:center;color:#41658b}.orb{width:14px;height:14px;border-radius:50%;background:#60a5fa;box-shadow:0 0 0 7px #60a5fa22;animation:pulse 1s infinite}.footer{color:#8091a6;font-size:12px;text-align:center;padding:25px}
 @keyframes pulse{50%{transform:scale(1.5);box-shadow:0 0 0 12px #60a5fa10}}@keyframes appear{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}@keyframes slide{from{opacity:0;transform:translateX(-8px)}to{opacity:1;transform:none}}
@@ -1139,7 +1181,7 @@ main{max-width:1100px;margin:auto;padding:18px 22px 70px}.hero{padding:36px 0 25
 </style>
 </head>
 <body>
-<header><div class="brand">Resume <span>Intelligence</span></div><div class="pill">AI career analysis · Secure session</div></header>
+<header><div class="brand-row"><div class="brand-mark" aria-hidden="true">RR</div><div class="brand">Resume <span>Intelligence</span><div style="font-size:11px;font-weight:600;letter-spacing:0;color:var(--muted);margin-top:3px">by Raj Rathod</div></div></div><nav class="brand-links" aria-label="Raj Rathod links"><a href="https://rathodrajai.netlify.app/" target="_blank" rel="noopener noreferrer">Portfolio</a><a href="https://www.linkedin.com/in/raj-rathod-ai/" target="_blank" rel="noopener noreferrer">LinkedIn</a><a href="https://github.com/Raj-Rathod-Ai?tab=repositories" target="_blank" rel="noopener noreferrer">GitHub</a></nav><div class="pill">AI career analysis · Secure session</div></header>
 <main>
 <section class="hero"><div class="eyebrow">Career clarity, powered by AI</div><h1>Make your next resume<br>work harder.</h1><p>Upload your resume, add a target role if you have one, and get a grounded review, role-fit ideas, a polished preview and a downloadable PDF.</p></section>
 
@@ -1152,7 +1194,7 @@ main{max-width:1100px;margin:auto;padding:18px 22px 70px}.hero{padding:36px 0 25
 </form></section>
 <section class="panel hidden" id="loading"><div class="loading"><div class="orb"></div><strong id="loadingText">Reading your resume…</strong></div><p class="status">Finding strengths, gaps, role fit and relevant hiring leads.</p></section>
 <section id="results" class="hidden results"></section>
-<div class="footer">Your files are processed by this app's backend. Avoid uploading documents containing information you don't want processed.</div>
+<footer class="footer"><div>Your files are processed by this app's backend. Avoid uploading documents containing information you don't want processed.</div><nav class="footer-links" aria-label="Raj Rathod social links"><a href="https://rathodrajai.netlify.app/" target="_blank" rel="noopener noreferrer">Portfolio</a><a href="https://www.linkedin.com/in/raj-rathod-ai/" target="_blank" rel="noopener noreferrer">LinkedIn</a><a href="https://github.com/Raj-Rathod-Ai?tab=repositories" target="_blank" rel="noopener noreferrer">GitHub</a></nav><div class="footer-note">Built by Raj Rathod · Resume Intelligence Studio</div></footer>
 </main>
 <script>
 
