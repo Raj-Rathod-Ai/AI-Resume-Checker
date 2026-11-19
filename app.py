@@ -237,7 +237,11 @@ def _source_links(text):
 
                 label = line[:match.start()].strip(" \t-*•:|[]()")
                 label = re.sub(r"[*_]", "", label).strip()
-                if label.lower() in {"link", "url", "website"}:
+                if label.lower() in {"link", "url", "website"} or re.search(
+                    r"(?:https?://|(?:www\.)?[a-z0-9-]+\.[a-z]{2,})",
+                    label,
+                    re.IGNORECASE,
+                ):
                     label = ""
                 if not label:
                     host = urlsplit(url).netloc.lower().removeprefix("www.")
