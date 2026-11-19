@@ -138,7 +138,7 @@ def send_resume_email(
       <h3>Suggested companies to research</h3><ul>{companies_html}</ul>
       <h2>Optimized resume</h2>
       <div style="white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #d7e2ef;padding:16px">{resume_html}</div>
-      <p>The optimized resume is attached as a PDF{f' and LaTeX source' if latex_source else ''}. Company suggestions and search results are leads; verify job details on the linked source sites. The ATS score is an estimate, not a result from a proprietary ATS.</p>
+      <p>The optimized resume is attached as a PDF{f' and a plain-text copy of the LaTeX source (optimized_resume_latex.txt)' if latex_source else ''}. Company suggestions and search results are leads; verify job details on the linked source sites. The ATS score is an estimate, not a result from a proprietary ATS.</p>
     </div>
     """
 
@@ -148,7 +148,7 @@ def send_resume_email(
     }]
     if latex_source:
         attachments.append({
-            "name": "optimized_resume.tex",
+            "name": "optimized_resume_latex.txt",
             "content": base64.b64encode(latex_source.encode("utf-8")).decode("ascii"),
         })
 
