@@ -30,12 +30,6 @@ from xml.sax.saxutils import escape
 
 from tools import model, get_latest_information
 from brevo_mail import send_resume_email
-from fastapi.responses import FileResponse
-
-@app.get("/favicon.ico", include_in_schema=False)
-async def favicon():
-    return FileResponse("static/favicon.ico")
-
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "10"))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 MAX_ACTIVE_SESSIONS = 8
@@ -1273,12 +1267,3 @@ async function sendEmail(){
       return;
     }
     if(!response.ok)throw new Error(data.detail||'Email delivery failed.');
-    status.textContent=data.message;
-  }catch(error){
-    status.textContent=error.message||'Email delivery failed. Please try again.';
-  }
-}
-function resetUI(){document.getElementById('results').classList.add('hidden');document.getElementById('results').innerHTML='';document.getElementById('workspace').classList.remove('hidden');form.reset()}
-</script>
-</body>
-</html>"""
