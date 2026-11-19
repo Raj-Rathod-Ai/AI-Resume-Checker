@@ -34,7 +34,7 @@ from brevo_mail import send_resume_email
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "10"))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 MAX_ACTIVE_SESSIONS = 8
-SESSION_TTL_SECONDS = 30 * 60
+SESSION_TTL_SECONDS = max(60, int(os.getenv("SESSION_TTL_SECONDS", "7200")))
 SESSION_LOCK = threading.Lock()
 SESSIONS: dict[str, dict[str, Any]] = {}
 
@@ -202,6 +202,23 @@ def _source_links(text):
             links[url] = label[:80] or "Link"
     return links
 
+
+def _clean_resume_markup(text):
+    """Remove Markdown syntax that leaks into the resume preview or exports."""
+    cleaned_lines = []
+    markdown_link = re.compile(r"\\[([^\\]]+)\\]\\((https?://[^)\\s]+)\\)", re.IGNORECASE)
+
+    for raw_line in str(text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("```"):
+            continue
+        line = markdown_link.sub(lambda match: match.group(1).strip(), line)
+        line = re.sub(r"^#{1,6}\\s*", "", line)
+        line = re.sub(r"(?<!\\*)\\*\\*(.+?)\\*\\*(?!\\*)", r"\\1", line)
+        line = re.sub(r"(?<!_)__(.+?)__(?!_)", r"\\1", line)
+        cleaned_lines.append(line)
+
+    return "\\n".join(cleaned_lines).strip()
 
 def _preserve_source_links(source_text, optimized_text):
     """Move original resume URLs into one final section.
@@ -900,6 +917,7 @@ Resume:
 
         if not optimized_text:
             raise ValueError("The AI analysis succeeded, but the resume rewrite was blank. Please retry.")
+        optimized_text = _clean_resume_markup(optimized_text)
         optimized_text = _preserve_source_links(resume_text, optimized_text)
         parsed["optimized_resume"] = optimized_text
     except Exception:
@@ -1065,7 +1083,7 @@ main{max-width:1100px;margin:auto;padding:18px 22px 70px}.hero{padding:36px 0 25
 <script>
 
 const form=document.getElementById('analyzeForm');
-form.addEventListener('submit',async(e)=>{e.preventDefault();const file=document.getElementById('resumeFile').files[0];if(!file)return;const fd=new FormData(form);document.getElementById('loading').classList.remove('hidden');let steps=['Reading your resume…','Extracting experience and skills…','Matching your target role…','Building practical recommendations…','Polishing your resume preview…'];let i=0;const ticker=setInterval(()=>{document.getElementById('loadingText').textContent=steps[++i%steps.length]},1700);try{const r=await fetch('/api/analyze',{method:'POST',body:fd});const data=await r.json();if(!r.ok)throw new Error(data.detail||'Analysis failed');clearInterval(ticker);render(data.report);document.getElementById('loading').classList.add('hidden');document.getElementById('workspace').classList.add('hidden');document.getElementById('results').classList.remove('hidden')}catch(err){clearInterval(ticker);document.getElementById('loading').classList.add('hidden');document.getElementById('workspace').classList.remove('hidden');alert(err.message)}});
+form.addEventListener('submit',async(e)=>{e.preventDefault();const file=document.getElementById('resumeFile').files[0];if(!file)return;const fd=new FormData(form);document.getElementById('loading').classList.remove('hidden');let steps=['Reading your resume…','Extracting experience and skills…','Matching your target role…','Building practical recommendations…','Polishing your resume preview…'];let i=0;const ticker=setInterval(()=>{document.getElementById('loadingText').textContent=steps[++i%steps.length]},1700);try{const r=await fetch('/api/analyze',{method:'POST',body:fd,credentials:'same-origin'});const data=await r.json();if(!r.ok)throw new Error(data.detail||'Analysis failed');clearInterval(ticker);render(data.report);document.getElementById('loading').classList.add('hidden');document.getElementById('workspace').classList.add('hidden');document.getElementById('results').classList.remove('hidden')}catch(err){clearInterval(ticker);document.getElementById('loading').classList.add('hidden');document.getElementById('workspace').classList.remove('hidden');alert(err.message)}});
 function list(items,cls){const values=Array.isArray(items)?items.filter(x=>String(x??'').trim()):[];return values.length?`<ul class="items ${cls}">${values.map(x=>`<li>${esc(String(x))}</li>`).join('')}</ul>`:`<p class="status">No items were returned for this section.</p>`}
 function esc(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function resumeText(text){const value=String(text);const pattern=/https?:\/\/[^\s<>"']+/gi;let html='',position=0,match;while((match=pattern.exec(value))){let url=match[0],suffix='';while(/[.,;:!?]$/.test(url)){suffix=url.slice(-1)+suffix;url=url.slice(0,-1)}html+=esc(value.slice(position,match.index))+`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>${esc(suffix)}`;position=match.index+match[0].length}return html+esc(value.slice(position))}
