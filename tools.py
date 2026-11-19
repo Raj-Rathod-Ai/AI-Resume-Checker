@@ -110,7 +110,7 @@ def analyze_resume(resume: str) -> str:
     """
 
     try:
-        return model.invoke(prompt).content
+        return invoke_model_safe(prompt).content
     except Exception as e:
         return f"Resume analysis failed: {e}"
 
@@ -154,7 +154,7 @@ def calculate_ats_score(resume: str, job_description: str) -> str:
     """
 
     try:
-        return model.invoke(prompt).content
+        return invoke_model_safe(prompt).content
     except Exception as e:
         return f"ATS evaluation failed: {e}"
 
@@ -193,7 +193,7 @@ def suggest_resume_improvements(
     """
 
     try:
-        return model.invoke(prompt).content
+        return invoke_model_safe(prompt).content
     except Exception as e:
         return f"Improvement analysis failed: {e}"
 
@@ -232,7 +232,7 @@ def resume_quality_score(resume: str) -> str:
     """
 
     try:
-        return model.invoke(prompt).content
+        return invoke_model_safe(prompt).content
     except Exception as e:
         return f"Resume quality evaluation failed: {e}"
 
@@ -285,7 +285,7 @@ def generate_latex_resume(
     """
 
     try:
-        return model.invoke(prompt).content
+        return invoke_model_safe(prompt).content
     except Exception as e:
         return f"LaTeX generation failed: {e}"
 
@@ -320,7 +320,7 @@ def _optimize_resume_text(
     {job_description}
     """
 
-    return model.invoke(prompt).content
+    return invoke_model_safe(prompt).content
 
 
 # ==================================================
