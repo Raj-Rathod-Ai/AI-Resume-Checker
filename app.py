@@ -1062,6 +1062,18 @@ async def email_resume(request: Request):
     return {"ok": True, "message": "Resume report, PDF, and LaTeX source sent."}
 
 
+@app.get("/health")
+async def health():
+    """Lightweight health endpoint for the hosting platform."""
+    return {"ok": True, "service": "resume-intelligence-studio"}
+
+
+@app.head("/")
+async def home_head():
+    """Answer platform HEAD probes without creating a browser session."""
+    return Response(status_code=200, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/", response_class=HTMLResponse)
 async def home(request: Request):
     sid = create_session(request.cookies.get("resume_session"))
@@ -1136,8 +1148,68 @@ main{max-width:1100px;margin:auto;padding:18px 22px 70px}.hero{padding:36px 0 25
 </main>
 <script>
 
+async function readApiJson(response, actionLabel) {
+  const raw = await response.text();
+  if (!raw.trim()) {
+    if (!response.ok) {
+      throw new Error(`${actionLabel}: the server returned an empty response (HTTP ${response.status}). Please retry.`);
+    }
+    return {};
+  }
+
+  try {
+    const data = JSON.parse(raw);
+    if (data && typeof data === 'object' && !Array.isArray(data)) return data;
+  } catch (_) {
+    // Render proxies and missing routes can return HTML instead of the API's JSON.
+  }
+
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  const looksLikeHtml = contentType.includes('text/html') || /^\s*(?:<!doctype\s+html|<html\b)/i.test(raw);
+  if (looksLikeHtml) {
+    throw new Error(`${actionLabel}: the server returned an HTML page (HTTP ${response.status}) instead of JSON. The API route may be unavailable or the service may be restarting. Refresh the page and retry. If this continues, check the Render deployment logs.`);
+  }
+  throw new Error(`${actionLabel}: the server returned an invalid response (HTTP ${response.status}). Please retry.`);
+}
+
 const form=document.getElementById('analyzeForm');
-form.addEventListener('submit',async(e)=>{e.preventDefault();const file=document.getElementById('resumeFile').files[0];if(!file)return;const fd=new FormData(form);document.getElementById('loading').classList.remove('hidden');let steps=['Reading your resume…','Extracting experience and skills…','Matching your target role…','Building practical recommendations…','Polishing your resume preview…'];let i=0;const ticker=setInterval(()=>{document.getElementById('loadingText').textContent=steps[++i%steps.length]},1700);try{const r=await fetch('/api/analyze',{method:'POST',body:fd,credentials:'same-origin'});const data=await r.json();if(!r.ok)throw new Error(data.detail||'Analysis failed');clearInterval(ticker);render(data.report);document.getElementById('loading').classList.add('hidden');document.getElementById('workspace').classList.add('hidden');document.getElementById('results').classList.remove('hidden')}catch(err){clearInterval(ticker);document.getElementById('loading').classList.add('hidden');document.getElementById('workspace').classList.remove('hidden');alert(err.message)}});
+form.addEventListener('submit',async(e)=>{
+  e.preventDefault();
+  const file=document.getElementById('resumeFile').files[0];
+  if(!file)return;
+
+  const button=document.getElementById('analyzeBtn');
+  const loading=document.getElementById('loading');
+  const loadingText=document.getElementById('loadingText');
+  const workspace=document.getElementById('workspace');
+  const usageNote=document.getElementById('usageNote');
+  const fd=new FormData(form);
+  const steps=['Reading your resume…','Extracting experience and skills…','Matching your target role…','Building practical recommendations…','Polishing your resume preview…'];
+  let i=0;
+  let ticker=null;
+
+  button.disabled=true;
+  usageNote.textContent='Your resume is being analyzed. Please keep this tab open.';
+  loading.classList.remove('hidden');
+  ticker=setInterval(()=>{loadingText.textContent=steps[++i%steps.length]},1700);
+
+  try {
+    const response=await fetch('/api/analyze',{method:'POST',body:fd,credentials:'same-origin'});
+    const data=await readApiJson(response,'Resume analysis failed');
+    if(!response.ok)throw new Error(data.detail||`Resume analysis failed (HTTP ${response.status}).`);
+    if(!data.report||typeof data.report!=='object')throw new Error('The server returned an incomplete analysis report. Please retry.');
+    render(data.report);
+    workspace.classList.add('hidden');
+    document.getElementById('results').classList.remove('hidden');
+  } catch(error) {
+    usageNote.textContent=error.message||'Resume analysis failed. Please try again.';
+    workspace.classList.remove('hidden');
+  } finally {
+    if(ticker)clearInterval(ticker);
+    loading.classList.add('hidden');
+    button.disabled=false;
+  }
+});
 function list(items,cls){const values=Array.isArray(items)?items.filter(x=>String(x??'').trim()):[];return values.length?`<ul class="items ${cls}">${values.map(x=>`<li>${esc(String(x))}</li>`).join('')}</ul>`:`<p class="status">No items were returned for this section.</p>`}
 function esc(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function resumeText(text){const value=String(text);const pattern=/https?:\/\/[^\s<>"']+/gi;let html='',position=0,match;while((match=pattern.exec(value))){let url=match[0],suffix='';while(/[.,;:!?]$/.test(url)){suffix=url.slice(-1)+suffix;url=url.slice(0,-1)}html+=esc(value.slice(position,match.index))+`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>${esc(suffix)}`;position=match.index+match[0].length}return html+esc(value.slice(position))}
@@ -1181,7 +1253,7 @@ async function sendEmail(){
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({email})
     });
-    const data=await response.json();
+    const data=await readApiJson(response,'Email delivery failed');
     if(response.status===401){
       status.textContent='Your analysis session has expired or was lost after a server restart. Please re-upload your resume and run the analysis again before sending the report.';
       return;

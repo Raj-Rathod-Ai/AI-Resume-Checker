@@ -79,6 +79,19 @@ class AnalysisReportNormalizationTests(unittest.TestCase):
             cookie,
         )
 
+    def test_health_endpoint_and_head_probe_return_successful_responses(self):
+        client = TestClient(app_module.app)
+
+        health_response = client.get("/health")
+        head_response = client.head("/")
+
+        self.assertEqual(health_response.status_code, 200)
+        self.assertEqual(
+            health_response.json(),
+            {"ok": True, "service": "resume-intelligence-studio"},
+        )
+        self.assertEqual(head_response.status_code, 200)
+
     def test_oversized_analysis_request_is_rejected_early(self):
         client = TestClient(app_module.app)
         response = client.post(
