@@ -29,7 +29,7 @@ from reportlab.lib import colors
 from reportlab.lib.units import inch
 from xml.sax.saxutils import escape
 
-from tools import model, get_latest_information
+from tools import model, fallback_model, PRIMARY_MODEL_ID, FALLBACK_MODEL_ID, get_latest_information
 from brevo_mail import send_resume_email
 
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "10"))
@@ -483,30 +483,66 @@ def model_content(response):
 
 
 
-def _invoke_model_with_retry(prompt: str, max_attempts: int = 3):
-    """Call Cloudflare Workers AI with bounded retries for transient 429s."""
-    for attempt in range(max_attempts):
-        try:
-            return model.invoke(prompt)
-        except Exception as exc:
-            response = getattr(exc, "response", None)
-            status_code = getattr(response, "status_code", None)
-            if status_code != 429 or attempt + 1 >= max_attempts:
+def _invoke_model_with_retry(prompt: str, max_attempts: int = 2):
+    """Try Qwen first, then Gemma when the provider errors or returns blank text."""
+    candidates = [("primary", PRIMARY_MODEL_ID, model)]
+    if fallback_model is not None:
+        candidates.append(("fallback", FALLBACK_MODEL_ID, fallback_model))
+
+    retryable_statuses = {429, 500, 502, 503, 504}
+    last_error = None
+
+    for candidate_index, (role, model_id, chat_model) in enumerate(candidates):
+        for attempt in range(max_attempts):
+            try:
+                logger.info("Invoking %s Workers AI model: %s", role, model_id)
+                response = chat_model.invoke(prompt)
+                if model_content(response).strip():
+                    return response
+                logger.warning(
+                    "Workers AI model %s returned an empty response; moving to fallback",
+                    model_id,
+                )
+                break
+            except Exception as exc:
+                upstream = getattr(exc, "response", None)
+                status_code = getattr(upstream, "status_code", None)
+                response_body = getattr(upstream, "text", "") or ""
+                logger.warning(
+                    "Workers AI model %s failed with HTTP %s: %s",
+                    model_id,
+                    status_code or "unknown",
+                    str(response_body)[:800],
+                )
+                if status_code not in retryable_statuses:
+                    raise
+
+                last_error = exc
+                if attempt + 1 < max_attempts:
+                    retry_after = getattr(upstream, "headers", {}).get("Retry-After")
+                    try:
+                        delay = float(retry_after) if retry_after else float(2 ** (attempt + 1))
+                    except (TypeError, ValueError):
+                        delay = float(2 ** (attempt + 1))
+                    delay = max(1.0, min(delay, 8.0))
+                    logger.warning(
+                        "Retrying %s model %s, attempt %s/%s in %.1f seconds",
+                        role, model_id, attempt + 2, max_attempts, delay,
+                    )
+                    time.sleep(delay)
+                    continue
+
+                if candidate_index + 1 < len(candidates):
+                    logger.warning(
+                        "Switching from %s model %s to fallback model %s",
+                        role, model_id, candidates[candidate_index + 1][1],
+                    )
+                    break
                 raise
 
-            retry_after = getattr(response, "headers", {}).get("Retry-After")
-            try:
-                delay = float(retry_after) if retry_after else float(2 ** (attempt + 1))
-            except (TypeError, ValueError):
-                delay = float(2 ** (attempt + 1))
-            delay = max(1.0, min(delay, 12.0))
-            logger.warning(
-                "Cloudflare Workers AI rate limited the request; retry %s/%s in %.1f seconds",
-                attempt + 2,
-                max_attempts,
-                delay,
-            )
-            time.sleep(delay)
+    if last_error is not None:
+        raise last_error
+    raise ValueError("Both configured Workers AI models returned an empty response.")
 
 
 async def _invoke_model(prompt: str):
@@ -996,28 +1032,46 @@ Job description: {job_description}
 Resume:
 {resume_text}
 """
-            optimized_text = model_content(await _invoke_model(rewrite_prompt)).strip()
-            optimized_text = re.sub(r"^```\s*", "", optimized_text)
-            optimized_text = re.sub(r"\s*```$", "", optimized_text).strip()
-            if optimized_text:
-                parsed["optimized_resume"] = optimized_text
+            try:
+                optimized_text = model_content(await _invoke_model(rewrite_prompt)).strip()
+                optimized_text = re.sub(r"^```\s*", "", optimized_text)
+                optimized_text = re.sub(r"\s*```$", "", optimized_text).strip()
+            except Exception:
+                logger.exception("Resume rewrite request failed; retaining uploaded resume text")
+                optimized_text = ""
 
         if not optimized_text:
-            raise ValueError("The AI analysis succeeded, but the resume rewrite was blank. Please retry.")
+            # Keep the successful report and generate documents from source text.
+            # This does not invent facts or claim that optimization succeeded.
+            optimized_text = resume_text.strip()
+            parsed["resume_optimization_status"] = "original_fallback"
+            parsed["resume_optimization_note"] = (
+                "The AI rewrite returned no usable text. Your original resume content "
+                "was retained; review and edit it before using the generated files."
+            )
+            logger.warning("AI rewrite was blank; original extracted resume retained")
+        else:
+            parsed["resume_optimization_status"] = "optimized"
+            parsed["resume_optimization_note"] = ""
+
         optimized_text = _clean_resume_markup(optimized_text)
         optimized_text = _preserve_source_links(resume_text, optimized_text)
         parsed["optimized_resume"] = optimized_text
     except Exception as exc:
         logger.exception("Resume analysis failed")
         upstream_response = getattr(exc, "response", None)
-        if getattr(upstream_response, "status_code", None) == 429:
+        upstream_status = getattr(upstream_response, "status_code", None)
+        if upstream_status in {429, 500, 502, 503, 504}:
+            detail = (
+                f"Cloudflare Workers AI models {PRIMARY_MODEL_ID} and "
+                f"{FALLBACK_MODEL_ID or 'no fallback'} are temporarily unavailable "
+                f"(last upstream HTTP {upstream_status}). Please retry later."
+            )
+            if upstream_status == 429:
+                detail += " The provider is rate-limiting this account or model."
             raise HTTPException(
                 status_code=503,
-                detail=(
-                    "Cloudflare Workers AI is rate-limiting requests (HTTP 429). "
-                    "Please wait a minute and try again. If this continues, check "
-                    "your Cloudflare Workers AI usage and rate limits."
-                ),
+                detail=detail,
                 headers={"Retry-After": "60"},
             ) from exc
         raise HTTPException(
@@ -1308,6 +1362,7 @@ function render(report){
   const titles=Array.isArray(report.best_fit_titles)?report.best_fit_titles:[];
   const skills=Array.isArray(report.skills)?report.skills:[];
   const score=Math.max(0,Math.min(100,Number(report.ats_score)||0));
+  const resumeNote=report.resume_optimization_note?'<p class="status">'+esc(report.resume_optimization_note)+'</p>':'';
   const chips=(items,empty)=>items.length?items.map(item=>`<span class="role">${esc(String(item))}</span>`).join(''):`<p class="status">${empty}</p>`;
   const circle=`<div class="score-ring" role="img" aria-label="Estimated ATS score: ${score} out of 100" style="--score-progress:${score}%">
     <div class="score-ring__center"><strong>${score}</strong><span>out of 100</span><small>ATS estimate</small></div>
@@ -1324,7 +1379,7 @@ function render(report){
     <div class="section"><h3>Skills identified</h3><div class="rolelist">${chips(skills,'No skills were identified in the returned analysis.')}</div></div>
     <div class="section"><h3>Job-detail search results</h3><p class="status">${esc(report.job_search_status||'Search status unavailable.')}</p>${searchResults(report.job_search_results)}</div>
     <div class="section"><h3>Hiring-company leads</h3><p class="status">These are suggestions to investigate, not verified live vacancies.</p>${companies.length?companies.map(company=>`<div class="company"><strong>${esc(company.company||'Company')}</strong> · ${esc(company.role||'Suggested role')}<p>${esc(company.rationale||'')}</p><small>${esc(company.source_note||'')}</small></div>`).join(''):'<p class="status">No company leads were returned for this analysis.</p>'}</div>
-    <div class="panel"><h2>Optimized resume preview</h2><div class="preview">${resumePreview(report.optimized_resume)}</div><h3 class="download-heading">Your optimized files</h3>${files}</div>
+    <div class="panel"><h2>Optimized resume preview</h2>${resumeNote}<div class="preview">${resumePreview(report.optimized_resume)}</div><h3 class="download-heading">Your optimized files</h3>${files}</div>
     <div class="panel"><h2>Send your report</h2><p class="status">Email the analysis, optimized resume, PDF and LaTeX source to yourself.</p><div class="emailrow"><input id="emailInput" type="email" placeholder="you@example.com" autocomplete="email"><button class="btn" onclick="sendEmail()">Send report & files</button></div><div id="emailStatus" class="status" role="status" aria-live="polite"></div></div>
     <button class="btn" onclick="resetUI()">Analyze another resume</button>`;
   document.getElementById('results').innerHTML=html;
