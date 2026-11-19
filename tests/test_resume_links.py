@@ -97,12 +97,47 @@ class ResumeLinkTests(unittest.TestCase):
         )
         self.assertIn("https://github.com/example_user/project", pdf_links)
 
-    def test_resume_rewrite_cannot_drop_source_urls(self):
-        source = "PROJECT LINKS\n- GitHub: https://github.com/example/project"
+    def test_all_source_urls_are_moved_to_one_final_section(self):
+        source = (
+            "Candidate Example\n"
+            "PROJECTS\n"
+            "- Demo: https://demo.example.test/app\n"
+            "- GitHub: https://github.com/example/project"
+        )
+        optimized = (
+            "Candidate Example\n"
+            "PROJECTS\n"
+            "- Built a project with https://model.example.test/generated\n"
+            "- Source repository: https://github.com/example/project\n"
+            "PROJECT LINKS\n"
+            "- Old generated link: https://model.example.test/old"
+        )
 
-        rewritten = _preserve_source_links(source, "Candidate Example\nPROJECTS\n- Built a project.")
+        rewritten = _preserve_source_links(source, optimized)
+        body, links = rewritten.split("PROJECT LINKS", 1)
 
-        self.assertIn("GitHub: https://github.com/example/project", rewritten)
+        self.assertIn("- Built a project with", body)
+        self.assertNotIn("https://", body)
+        self.assertNotIn("model.example.test", rewritten)
+        self.assertEqual(rewritten.count("PROJECT LINKS"), 1)
+        self.assertIn("- Demo: https://demo.example.test/app", links)
+        self.assertIn("- GitHub: https://github.com/example/project", links)
+
+    def test_model_cannot_add_links_when_source_has_none(self):
+        rewritten = _preserve_source_links(
+            "Candidate Example\nPROJECTS\n- Built a project.",
+            "Candidate Example\nPROJECTS\n- Built a project: https://model.example.test",
+        )
+
+        self.assertNotIn("https://", rewritten)
+        self.assertIn("- Built a project:", rewritten)
+
+    def test_score_ring_and_download_actions_are_part_of_results_ui(self):
+        self.assertIn("score-ring", app_module.UI)
+        self.assertIn("conic-gradient(#16a34a var(--score-progress)", app_module.UI)
+        self.assertIn("/api/resume.pdf", app_module.UI)
+        self.assertIn("/api/resume.tex", app_module.UI)
+        self.assertIn("Your optimized files", app_module.UI)
 
 
 if __name__ == "__main__":
