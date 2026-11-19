@@ -21,13 +21,30 @@ load_dotenv()
 # MODEL
 # ==================================================
 
-model = ChatCloudflareWorkersAI(
-    account_id=os.getenv("CLOUDFLARE_ACCOUNT_ID"),
-    api_token=os.getenv("CLOUDFLARE_API_TOKEN"),
-    model=os.getenv(
-        "CLOUDFLARE_MODEL",
-        "@cf/google/gemma-4-26b-a4b-it"
+PRIMARY_MODEL_ID = os.getenv(
+    "CLOUDFLARE_MODEL",
+    "@cf/qwen/qwen3.8-27b",
+).strip()
+FALLBACK_MODEL_ID = os.getenv(
+    "CLOUDFLARE_FALLBACK_MODEL",
+    "@cf/google/gemma-4-26b-a4b-it",
+).strip()
+
+
+def _create_chat_model(model_id: str):
+    return ChatCloudflareWorkersAI(
+        account_id=os.getenv("CLOUDFLARE_ACCOUNT_ID"),
+        api_token=os.getenv("CLOUDFLARE_API_TOKEN"),
+        model=model_id,
     )
+
+
+# Qwen is primary; Gemma is a separately configured fallback model.
+model = _create_chat_model(PRIMARY_MODEL_ID)
+fallback_model = (
+    _create_chat_model(FALLBACK_MODEL_ID)
+    if FALLBACK_MODEL_ID and FALLBACK_MODEL_ID != PRIMARY_MODEL_ID
+    else None
 )
 
 
