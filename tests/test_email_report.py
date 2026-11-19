@@ -76,11 +76,15 @@ class ResumeEmailTests(unittest.TestCase):
         self.assertIn("AI Engineer role", html)
         self.assertEqual(
             [attachment["name"] for attachment in payload["attachment"]],
-            ["optimized_resume.pdf", "optimized_resume.tex"],
+            ["optimized_resume.pdf", "optimized_resume_latex.txt"],
         )
         self.assertEqual(
             payload["attachment"][0]["content"],
             "JVBERi0xLjQgdGVzdA==",
+        )
+        self.assertEqual(
+            payload["attachment"][1]["content"],
+            "XGRvY3VtZW50Y2xhc3N7YXJ0aWNsZX0=",
         )
 
 
