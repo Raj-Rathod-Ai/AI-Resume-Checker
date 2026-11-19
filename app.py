@@ -1122,9 +1122,67 @@ main{max-width:1100px;margin:auto;padding:18px 22px 70px}.hero{padding:36px 0 25
 .download-card span{font-size:12px;color:var(--muted)}
 @media(max-width:420px){.score-ring{width:112px;height:112px;flex-basis:112px}}
 </style>
+
+<style>
+/* Creator branding and responsive social navigation */
+.brand-lockup{display:inline-flex;align-items:center;gap:11px;color:var(--ink);text-decoration:none;min-width:0}
+.brand-mark{width:44px;height:44px;flex:0 0 44px;filter:drop-shadow(0 5px 10px #2563eb24)}
+.brand{font-weight:850;letter-spacing:-.045em;font-size:21px;white-space:nowrap}
+.brand span{color:var(--blue)}
+.header-actions{display:flex;align-items:center;justify-content:flex-end;gap:15px}
+.creator-links{display:flex;align-items:center;gap:8px}
+.social-link{width:38px;height:38px;display:grid;place-items:center;color:#355273;background:#ffffffc9;border:1px solid #dce7f5;border-radius:12px;text-decoration:none;transition:transform .18s ease,color .18s ease,border-color .18s ease,box-shadow .18s ease}
+.social-link svg{width:18px;height:18px;display:block}
+.social-link:hover{color:var(--blue);border-color:#9fc2f4;transform:translateY(-2px);box-shadow:0 7px 18px #2563eb18}
+.social-link:focus-visible,.brand-lockup:focus-visible{outline:3px solid #93c5fd;outline-offset:3px;border-radius:12px}
+.footer{max-width:760px;margin:35px auto 0;padding:24px 16px 10px;border-top:1px solid #e1eaf5;text-align:center;line-height:1.7}
+.footer p{margin:0 auto 9px;max-width:650px}
+.footer-credit{font-size:13px;color:#50647d}
+.footer-credit strong{color:#203b5d}
+.footer-caption{margin-top:3px;color:#8b9bb0;font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+@media(max-width:760px){
+  header{gap:14px;align-items:flex-start;flex-wrap:wrap}
+  .header-actions{width:100%;justify-content:space-between}
+}
+@media(max-width:420px){
+  .brand-mark{width:38px;height:38px;flex-basis:38px}
+  .brand{font-size:18px}
+  .header-actions{gap:8px}
+  .pill{font-size:10px;padding:8px 10px}
+  .social-link{width:34px;height:34px;border-radius:10px}
+  .social-link svg{width:16px;height:16px}
+}
+</style>
+
 </head>
 <body>
-<header><div class="brand">Resume <span>Intelligence</span></div><div class="pill">AI career analysis · Secure session</div></header>
+<header>
+  <a class="brand-lockup" href="/" aria-label="Resume Intelligence Studio home">
+    <svg class="brand-mark" viewBox="0 0 48 48" role="img" aria-label="Resume Intelligence logo">
+      <defs><linearGradient id="brandGradient" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2563eb"/><stop offset="1" stop-color="#60a5fa"/></linearGradient></defs>
+      <rect x="1" y="1" width="46" height="46" rx="14" fill="url(#brandGradient)"/>
+      <path d="M14 10h14l7 7v21H14z" fill="white" opacity=".98"/>
+      <path d="M28 10v8h7" fill="none" stroke="#93c5fd" stroke-width="2"/>
+      <path d="M19 24h11M19 29h7" fill="none" stroke="#93a4b8" stroke-width="2" stroke-linecap="round"/>
+      <path d="m25 34 3 3 6-7" fill="none" stroke="#16a34a" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <span class="brand">Resume <span>Intelligence</span></span>
+  </a>
+  <div class="header-actions">
+    <div class="pill">AI career analysis <span aria-hidden="true">·</span> Secure session</div>
+    <nav class="creator-links" aria-label="Creator profiles">
+      <a class="social-link" href="https://github.com/Raj-Rathod-Ai" target="_blank" rel="noopener noreferrer" aria-label="GitHub profile" title="GitHub">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .9a11.1 11.1 0 0 0-3.51 21.63c.55.1.76-.24.76-.54v-2.08c-3.1.67-3.76-1.32-3.76-1.32-.5-1.28-1.23-1.62-1.23-1.62-1.01-.69.08-.68.08-.68 1.12.08 1.7 1.15 1.7 1.15.99 1.7 2.6 1.21 3.23.93.1-.72.39-1.21.7-1.49-2.48-.28-5.09-1.24-5.09-5.52 0-1.22.44-2.22 1.15-3-.12-.28-.5-1.42.11-2.96 0 0 .94-.3 3.05 1.15a10.6 10.6 0 0 1 5.55 0c2.11-1.45 3.05-1.15 3.05-1.15.61 1.54.23 2.68.11 2.96.72.78 1.15 1.78 1.15 3 0 4.29-2.61 5.23-5.1 5.51.4.35.75 1.02.75 2.06v3.06c0 .3.2.65.77.54A11.1 11.1 0 0 0 12 .9Z"/></svg>
+      </a>
+      <a class="social-link" href="https://www.linkedin.com/in/raj-rathod-ai/" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn profile" title="LinkedIn">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.45 2H3.55C2.69 2 2 2.68 2 3.52v16.96c0 .84.69 1.52 1.55 1.52h16.9c.86 0 1.55-.68 1.55-1.52V3.52c0-.84-.69-1.52-1.55-1.52ZM7.93 18.9H4.96V9.35h2.97v9.55ZM6.45 8.05a1.72 1.72 0 1 1 0-3.44 1.72 1.72 0 0 1 0 3.44Zm12.58 10.85h-2.97v-4.65c0-1.11-.02-2.54-1.55-2.54-1.55 0-1.79 1.21-1.79 2.46v4.73H9.75V9.35h2.85v1.3h.04c.4-.75 1.37-1.55 2.82-1.55 3.02 0 3.57 1.99 3.57 4.57v5.23Z"/></svg>
+      </a>
+      <a class="social-link" href="https://rathodrajai.netlify.app/" target="_blank" rel="noopener noreferrer" aria-label="Raj Rathod portfolio website" title="Portfolio">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 .01 20.01A10 10 0 0 0 12 2Zm6.9 9h-3.02a15.7 15.7 0 0 0-1.13-5.1A8.04 8.04 0 0 1 18.9 11ZM12 4.05c.85 1.22 1.48 3.27 1.75 6.95h-3.5c.27-3.68.9-5.73 1.75-6.95ZM9.25 5.9A15.7 15.7 0 0 0 8.12 11H5.1a8.04 8.04 0 0 1 4.15-5.1ZM5.1 13h3.02c.13 1.94.52 3.72 1.13 5.1A8.04 8.04 0 0 1 5.1 13Zm6.9 6.95c-.85-1.22-1.48-3.27-1.75-6.95h3.5c-.27 3.68-.9 5.73-1.75 6.95Zm2.75-1.85A15.7 15.7 0 0 0 15.88 13h3.02a8.04 8.04 0 0 1-4.15 5.1Z"/></svg>
+      </a>
+    </nav>
+  </div>
+</header>
 <main>
 <section class="hero"><div class="eyebrow">Career clarity, powered by AI</div><h1>Make your next resume<br>work harder.</h1><p>Upload your resume, add a target role if you have one, and get a grounded review, role-fit ideas, a polished preview and a downloadable PDF.</p></section>
 
@@ -1137,7 +1195,11 @@ main{max-width:1100px;margin:auto;padding:18px 22px 70px}.hero{padding:36px 0 25
 </form></section>
 <section class="panel hidden" id="loading"><div class="loading"><div class="orb"></div><strong id="loadingText">Reading your resume…</strong></div><p class="status">Finding strengths, gaps, role fit and relevant hiring leads.</p></section>
 <section id="results" class="hidden results"></section>
-<div class="footer">Your files are processed by this app's backend. Avoid uploading documents containing information you don't want processed.</div>
+<footer class="footer">
+  <p>Your files are processed by this app's backend. Avoid uploading documents containing information you don't want processed.</p>
+  <div class="footer-credit">Designed &amp; developed by <strong>Raj Rathod</strong></div>
+  <div class="footer-caption">AI Resume Intelligence Studio</div>
+</footer>
 </main>
 <script>
 
