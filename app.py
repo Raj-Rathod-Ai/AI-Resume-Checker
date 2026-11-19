@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 from pypdf import PdfReader
 from docx import Document
 from docx.oxml.ns import qn
@@ -481,6 +482,38 @@ def model_content(response):
     return str(content)
 
 
+
+def _invoke_model_with_retry(prompt: str, max_attempts: int = 3):
+    """Call Cloudflare Workers AI with bounded retries for transient 429s."""
+    for attempt in range(max_attempts):
+        try:
+            return model.invoke(prompt)
+        except Exception as exc:
+            response = getattr(exc, "response", None)
+            status_code = getattr(response, "status_code", None)
+            if status_code != 429 or attempt + 1 >= max_attempts:
+                raise
+
+            retry_after = getattr(response, "headers", {}).get("Retry-After")
+            try:
+                delay = float(retry_after) if retry_after else float(2 ** (attempt + 1))
+            except (TypeError, ValueError):
+                delay = float(2 ** (attempt + 1))
+            delay = max(1.0, min(delay, 12.0))
+            logger.warning(
+                "Cloudflare Workers AI rate limited the request; retry %s/%s in %.1f seconds",
+                attempt + 2,
+                max_attempts,
+                delay,
+            )
+            time.sleep(delay)
+
+
+async def _invoke_model(prompt: str):
+    """Run the synchronous model client off the FastAPI event loop."""
+    return await run_in_threadpool(_invoke_model_with_retry, prompt)
+
+
 def _normalize_items(value, object_fields):
     if value is None:
         return []
@@ -920,11 +953,11 @@ RESUME:
 {resume_text}
 """
     try:
-        parsed = parse_json_response(model_content(model.invoke(prompt)))
+        parsed = parse_json_response(model_content(await _invoke_model(prompt)))
 
         if not isinstance(parsed, dict):
             retry_prompt = prompt + "\n\nReturn one complete valid JSON object only. No Markdown fences or commentary."
-            parsed = parse_json_response(model_content(model.invoke(retry_prompt)))
+            parsed = parse_json_response(model_content(await _invoke_model(retry_prompt)))
 
         if not isinstance(parsed, dict):
             raise ValueError("The model did not return a valid JSON object after retry. Try again.")
@@ -940,7 +973,7 @@ RESUME:
         )
         if any(not parsed[key] for key in required_sections):
             retry_prompt = prompt + "\n\nYour previous response omitted one or more required report fields. Return a complete JSON object with all analysis arrays, every weighted score_breakdown category and rationale, ats_score equal to the sum of category scores, and optimized_resume. Do not invent facts. If no company leads can be supported, return an empty companies array."
-            retry_parsed = parse_json_response(model_content(model.invoke(retry_prompt)))
+            retry_parsed = parse_json_response(model_content(await _invoke_model(retry_prompt)))
             if not isinstance(retry_parsed, dict):
                 raise ValueError("The model returned an incomplete analysis. Please retry.")
             retry_parsed = normalize_analysis_report(retry_parsed, job_description, job_title)
@@ -963,7 +996,7 @@ Job description: {job_description}
 Resume:
 {resume_text}
 """
-            optimized_text = model_content(model.invoke(rewrite_prompt)).strip()
+            optimized_text = model_content(await _invoke_model(rewrite_prompt)).strip()
             optimized_text = re.sub(r"^```\s*", "", optimized_text)
             optimized_text = re.sub(r"\s*```$", "", optimized_text).strip()
             if optimized_text:
@@ -974,12 +1007,23 @@ Resume:
         optimized_text = _clean_resume_markup(optimized_text)
         optimized_text = _preserve_source_links(resume_text, optimized_text)
         parsed["optimized_resume"] = optimized_text
-    except Exception:
+    except Exception as exc:
         logger.exception("Resume analysis failed")
+        upstream_response = getattr(exc, "response", None)
+        if getattr(upstream_response, "status_code", None) == 429:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Cloudflare Workers AI is rate-limiting requests (HTTP 429). "
+                    "Please wait a minute and try again. If this continues, check "
+                    "your Cloudflare Workers AI usage and rate limits."
+                ),
+                headers={"Retry-After": "60"},
+            ) from exc
         raise HTTPException(
             502,
             detail="Resume analysis failed. Please try again; the uploaded file was not saved.",
-        )
+        ) from exc
 
     pdf_bytes = create_pdf(optimized_text)
     latex_source = create_latex_resume(optimized_text)
@@ -1062,6 +1106,20 @@ async def email_resume(request: Request):
     return {"ok": True, "message": "Resume report, PDF, and LaTeX source sent."}
 
 
+FAVICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+<rect width="48" height="48" rx="13" fill="#2563eb"/>
+<path d="M13 8h15l8 8v24H13z" fill="#fff"/>
+<path d="M28 8v9h8" fill="none" stroke="#93c5fd" stroke-width="2"/>
+<path d="M18 24h13M18 29h8" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/>
+<path d="m24 35 3 3 7-8" fill="none" stroke="#16a34a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>"""
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    return Response(content=FAVICON_SVG, media_type="image/svg+xml")
+
+
 @app.head("/")
 async def root_health_check():
     return Response(status_code=200)
@@ -1084,6 +1142,7 @@ UI = r"""<!doctype html>
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Resume Intelligence Studio</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.ico">
 <style>
 :root{--blue:#2563eb;--blue2:#60a5fa;--green:#16a34a;--yellow:#f59e0b;--red:#dc2626;--ink:#14243a;--muted:#66758b;--paper:#f8fbff}
 *{box-sizing:border-box}body{margin:0;color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Arial;background:radial-gradient(ellipse at 12% 0%,#dbeafe 0,transparent 42%),radial-gradient(ellipse at 88% 15%,#dcfce7 0,transparent 35%),#f8fbff;min-height:100vh}
@@ -1204,7 +1263,40 @@ main{max-width:1100px;margin:auto;padding:18px 22px 70px}.hero{padding:36px 0 25
 <script>
 
 const form=document.getElementById('analyzeForm');
-form.addEventListener('submit',async(e)=>{e.preventDefault();const file=document.getElementById('resumeFile').files[0];if(!file)return;const fd=new FormData(form);document.getElementById('loading').classList.remove('hidden');let steps=['Reading your resume…','Extracting experience and skills…','Matching your target role…','Building practical recommendations…','Polishing your resume preview…'];let i=0;const ticker=setInterval(()=>{document.getElementById('loadingText').textContent=steps[++i%steps.length]},1700);try{const r=await fetch('/api/analyze',{method:'POST',body:fd,credentials:'same-origin'});const data=await r.json();if(!r.ok)throw new Error(data.detail||'Analysis failed');clearInterval(ticker);render(data.report);document.getElementById('loading').classList.add('hidden');document.getElementById('workspace').classList.add('hidden');document.getElementById('results').classList.remove('hidden')}catch(err){clearInterval(ticker);document.getElementById('loading').classList.add('hidden');document.getElementById('workspace').classList.remove('hidden');alert(err.message)}});
+form.addEventListener('submit',async(e)=>{
+  e.preventDefault();
+  const file=document.getElementById('resumeFile').files[0];
+  const button=document.getElementById('analyzeBtn');
+  if(!file || button.disabled)return;
+  button.disabled=true;
+  button.textContent='Analyzing…';
+  const fd=new FormData(form);
+  document.getElementById('loading').classList.remove('hidden');
+  const steps=['Reading your resume…','Extracting experience and skills…','Matching your target role…','Building practical recommendations…','Polishing your resume preview…'];
+  let i=0;
+  const ticker=setInterval(()=>{document.getElementById('loadingText').textContent=steps[++i%steps.length]},1700);
+  try{
+    const r=await fetch('/api/analyze',{method:'POST',body:fd,credentials:'same-origin'});
+    const data=await r.json();
+    if(!r.ok){
+      const error=new Error(data.detail||'Analysis failed');
+      error.retryAfter=r.headers.get('Retry-After');
+      throw error;
+    }
+    render(data.report);
+    document.getElementById('loading').classList.add('hidden');
+    document.getElementById('workspace').classList.add('hidden');
+    document.getElementById('results').classList.remove('hidden');
+  }catch(err){
+    document.getElementById('loading').classList.add('hidden');
+    document.getElementById('workspace').classList.remove('hidden');
+    alert(err.message);
+  }finally{
+    clearInterval(ticker);
+    button.disabled=false;
+    button.textContent='Analyze & optimize';
+  }
+});
 function list(items,cls){const values=Array.isArray(items)?items.filter(x=>String(x??'').trim()):[];return values.length?`<ul class="items ${cls}">${values.map(x=>`<li>${esc(String(x))}</li>`).join('')}</ul>`:`<p class="status">No items were returned for this section.</p>`}
 function esc(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function resumeText(text){const value=String(text);const pattern=/https?:\/\/[^\s<>"']+/gi;let html='',position=0,match;while((match=pattern.exec(value))){let url=match[0],suffix='';while(/[.,;:!?]$/.test(url)){suffix=url.slice(-1)+suffix;url=url.slice(0,-1)}html+=esc(value.slice(position,match.index))+`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>${esc(suffix)}`;position=match.index+match[0].length}return html+esc(value.slice(position))}
