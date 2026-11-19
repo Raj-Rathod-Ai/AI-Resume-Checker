@@ -1267,3 +1267,21 @@ async function sendEmail(){
       return;
     }
     if(!response.ok)throw new Error(data.detail||'Email delivery failed.');
+
+    status.textContent=data.message||'Report sent successfully.';
+  }catch(error){
+    status.textContent=error.message||'Email delivery failed. Please retry.';
+  }
+}
+function resetUI(){
+  document.getElementById('results').classList.add('hidden');
+  document.getElementById('results').innerHTML='';
+  document.getElementById('workspace').classList.remove('hidden');
+  document.getElementById('analyzeForm').reset();
+  document.getElementById('usageNote').textContent='Maximum 5 analyses per browser session per day.';
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+</script>
+</body>
+</html>
+"""
