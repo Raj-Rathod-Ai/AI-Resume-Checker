@@ -86,6 +86,10 @@ class ResumeEmailTests(unittest.TestCase):
             payload["attachment"][1]["content"],
             "XGRvY3VtZW50Y2xhc3N7YXJ0aWNsZX0=",
         )
+        self.assertEqual(
+            payload["attachment"][1]["content"],
+            "XGRvY3VtZW50Y2xhc3N7YXJ0aWNsZX0=",
+        )
 
 
 if __name__ == "__main__":
