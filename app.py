@@ -204,21 +204,21 @@ def _source_links(text):
 
 
 def _clean_resume_markup(text):
-    """Remove Markdown syntax that leaks into the resume preview or exports."""
+    """Remove Markdown syntax that leaks into resume previews and exports."""
     cleaned_lines = []
-    markdown_link = re.compile(r"\\[([^\\]]+)\\]\\((https?://[^)\\s]+)\\)", re.IGNORECASE)
+    markdown_link = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", re.IGNORECASE)
 
     for raw_line in str(text or "").splitlines():
         line = raw_line.strip()
-        if not line or line.startswith("```"):
+        if not line or line.startswith(chr(96) * 3):
             continue
         line = markdown_link.sub(lambda match: match.group(1).strip(), line)
-        line = re.sub(r"^#{1,6}\\s*", "", line)
-        line = re.sub(r"(?<!\\*)\\*\\*(.+?)\\*\\*(?!\\*)", r"\\1", line)
-        line = re.sub(r"(?<!_)__(.+?)__(?!_)", r"\\1", line)
+        line = re.sub(r"^#{1,6}\s*", "", line)
+        line = re.sub(r"(?<!\*)\*\*(.+?)\*\*(?!\*)", r"\1", line)
+        line = re.sub(r"(?<!_)__(.+?)__(?!_)", r"\1", line)
         cleaned_lines.append(line)
 
-    return "\\n".join(cleaned_lines).strip()
+    return "\n".join(cleaned_lines).strip()
 
 def _preserve_source_links(source_text, optimized_text):
     """Move original resume URLs into one final section.
@@ -1116,7 +1116,28 @@ function render(report){
     <button class="btn" onclick="resetUI()">Analyze another resume</button>`;
   document.getElementById('results').innerHTML=html;
 }
-async function sendEmail(){const email=document.getElementById('emailInput').value;const s=document.getElementById('emailStatus');s.textContent='Sending via Brevo…';try{const r=await fetch('/api/email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Failed');s.textContent=d.message}catch(e){s.textContent=e.message}}
+async function sendEmail(){
+  const email=document.getElementById('emailInput').value;
+  const status=document.getElementById('emailStatus');
+  status.textContent='Sending via Brevo…';
+  try{
+    const response=await fetch('/api/email',{
+      method:'POST',
+      credentials:'same-origin',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({email})
+    });
+    const data=await response.json();
+    if(response.status===401){
+      status.textContent='Your analysis session has expired or was lost after a server restart. Please re-upload your resume and run the analysis again before sending the report.';
+      return;
+    }
+    if(!response.ok)throw new Error(data.detail||'Email delivery failed.');
+    status.textContent=data.message;
+  }catch(error){
+    status.textContent=error.message||'Email delivery failed. Please try again.';
+  }
+}
 function resetUI(){document.getElementById('results').classList.add('hidden');document.getElementById('results').innerHTML='';document.getElementById('workspace').classList.remove('hidden');form.reset()}
 </script>
 </body>
