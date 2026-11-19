@@ -12,7 +12,9 @@ from pypdf import PdfReader
 
 from app import (
     DOCX_HYPERLINK_REL,
+    _clean_resume_markup,
     _preserve_source_links,
+    _source_links,
     create_latex_resume,
     create_pdf,
     extract_text,
@@ -132,6 +134,51 @@ class ResumeLinkTests(unittest.TestCase):
 
         self.assertNotIn("https://", rewritten)
         self.assertIn("- Built a project:", rewritten)
+
+    def test_markdown_resume_formatting_is_cleaned_before_preview_and_exports(self):
+        markdown = (
+            "**RATHOD RAJ (He/Him)**\n"
+            "#### PROFESSIONAL SUMMARY\n"
+            "**AI/ML Engineer** with hands-on experience.\n"
+            "#### TECHNICAL SKILLS\n"
+            "**Programming:** Python, Java, SQL\n"
+            "• Built a **RAG assistant**.\n"
+            "GitHub: [Project repository](https://github.com/example/project)"
+        )
+
+        cleaned = _clean_resume_markup(markdown)
+
+        self.assertIn("RATHOD RAJ (He/Him)", cleaned)
+        self.assertIn("PROFESSIONAL SUMMARY", cleaned)
+        self.assertIn("AI/ML Engineer with hands-on experience.", cleaned)
+        self.assertIn("Programming: Python, Java, SQL", cleaned)
+        self.assertIn("• Built a RAG assistant.", cleaned)
+        self.assertIn("Project repository", cleaned)
+        self.assertNotIn("**", cleaned)
+        self.assertNotIn("####", cleaned)
+        self.assertNotIn("](https://", cleaned)
+
+    def test_source_links_keep_labels_and_include_domains_without_scheme(self):
+        source = (
+            "linkedin.com/in/raj-rathod-ai | github.com/Raj-Rathod-Ai\n"
+            "PROJECT LINKS\n"
+            "- GitHub | Live Demo: "
+            "[https://github.com/Raj-Rathod-Ai/AI-Code-Reviewer]"
+            "(https://github.com/Raj-Rathod-Ai/AI-Code-Reviewer)"
+        )
+
+        links = _source_links(source)
+
+        self.assertIn("https://linkedin.com/in/raj-rathod-ai", links)
+        self.assertIn("https://github.com/Raj-Rathod-Ai", links)
+        self.assertIn(
+            "https://github.com/Raj-Rathod-Ai/AI-Code-Reviewer",
+            links,
+        )
+        self.assertEqual(
+            links["https://github.com/Raj-Rathod-Ai/AI-Code-Reviewer"],
+            "GitHub | Live Demo",
+        )
 
     def test_score_ring_and_download_actions_are_part_of_results_ui(self):
         self.assertIn("score-ring", app_module.UI)
