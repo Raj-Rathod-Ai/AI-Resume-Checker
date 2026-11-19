@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -32,7 +33,7 @@ from tools import model, get_latest_information
 from brevo_mail import send_resume_email
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "10"))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
-MAX_ACTIVE_SESSIONS = 8
+MAX_ACTIVE_SESSIONS = max(50, int(os.getenv("MAX_ACTIVE_SESSIONS", "500")))
 SESSION_TTL_SECONDS = max(60, int(os.getenv("SESSION_TTL_SECONDS", "7200")))
 SESSION_LOCK = threading.Lock()
 SESSIONS: dict[str, dict[str, Any]] = {}
@@ -932,7 +933,7 @@ async def analyze(request: Request, resume_file: UploadFile = File(...), job_des
         if not search_terms:
             search_terms = " ".join(re.sub(r"\s+", " ", job_description).split()[:16])
         search_query = f"{search_terms} job details responsibilities qualifications"
-        search_context = get_search(search_query)
+        search_context = await asyncio.to_thread(get_search, search_query)
         job_search_results = parse_search_results(search_context)
         if search_context.startswith("Search unavailable:"):
             job_search_status = search_context
