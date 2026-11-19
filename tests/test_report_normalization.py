@@ -29,6 +29,56 @@ class AnalysisReportNormalizationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertNotIn(sid, app_module.SESSIONS)
 
+    def test_email_endpoint_requires_the_existing_analysis_session(self):
+        client = TestClient(app_module.app)
+
+        response = client.post(
+            "/api/email",
+            json={"email": "person@example.com"},
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(
+            response.json()["detail"],
+            "Session unavailable. Refresh the page.",
+        )
+
+    def test_expired_email_session_is_rejected_before_email_delivery(self):
+        sid = app_module.create_session()
+        with app_module.SESSION_LOCK:
+            app_module.SESSIONS[sid]["last_access"] = (
+                time.monotonic() - app_module.SESSION_TTL_SECONDS - 1
+            )
+        client = TestClient(app_module.app)
+        client.cookies.set("resume_session", sid)
+
+        response = client.post(
+            "/api/email",
+            json={"email": "person@example.com"},
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(
+            response.json()["detail"],
+            "Session expired. Refresh the page.",
+        )
+        self.assertNotIn(sid, app_module.SESSIONS)
+
+    def test_home_cookie_uses_the_configured_session_timeout(self):
+        client = TestClient(app_module.app)
+
+        response = client.get("/")
+
+        self.assertEqual(response.status_code, 200)
+        cookie = response.headers["set-cookie"].lower()
+        self.assertIn("resume_session=", cookie)
+        self.assertIn("httponly", cookie)
+        self.assertIn("samesite=lax", cookie)
+        self.assertIn(
+            f"max-age={app_module.SESSION_TTL_SECONDS}",
+            cookie,
+        )
+
     def test_oversized_analysis_request_is_rejected_early(self):
         client = TestClient(app_module.app)
         response = client.post(
