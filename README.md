@@ -100,7 +100,7 @@ flowchart TD
 4. The Cloudflare model returns a structured analysis and optimized resume. The application normalizes the response, validates score categories, and retries incomplete model output.
 5. The total ATS estimate is calculated from the five normalized category scores. The uploaded resume is the source of truth for links: original URLs are moved into one final PROJECT LINKS section.
 6. ReportLab creates a PDF byte stream, and the LaTeX renderer creates source text. Both are held in memory for session-scoped downloads.
-7. The browser renders the report and the green score ring. PDF and LaTeX download actions are grouped below the optimized resume preview.
+7. The browser renders the report and the percentage-driven green score ring. PDF and LaTeX download actions are grouped below the optimized resume preview.
 8. The user may submit an email address to send the report and attachments through Brevo.
 
 ### LangGraph command-line workflow
