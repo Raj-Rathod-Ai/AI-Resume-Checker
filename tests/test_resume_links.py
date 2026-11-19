@@ -180,6 +180,14 @@ class ResumeLinkTests(unittest.TestCase):
             "GitHub | Live Demo",
         )
 
+    def test_api_fetches_handle_html_errors_without_json_parse_crashes(self):
+        self.assertIn("async function readApiJson(response, actionLabel)", app_module.UI)
+        self.assertIn("readApiJson(response,'Email delivery failed')", app_module.UI)
+        self.assertNotIn("await r.json()", app_module.UI)
+        self.assertNotIn("await response.json()", app_module.UI)
+        self.assertIn("instead of JSON", app_module.UI)
+        self.assertIn("Refresh the page and retry", app_module.UI)
+
     def test_score_ring_and_download_actions_are_part_of_results_ui(self):
         self.assertIn("score-ring", app_module.UI)
         self.assertIn("conic-gradient(#16a34a var(--score-progress)", app_module.UI)
