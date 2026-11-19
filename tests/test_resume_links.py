@@ -1,3 +1,4 @@
+import app as app_module
 import io
 import unittest
 from unittest.mock import patch
