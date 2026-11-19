@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from xml.sax.saxutils import escape
 
 from dotenv import load_dotenv
@@ -29,6 +30,22 @@ model = ChatCloudflareWorkersAI(
         "@cf/google/gemma-4-26b-a4b-it"
     )
 )
+
+
+def invoke_model_safe(prompt: str, attempts: int = 2):
+    """Retry a transient model failure once in standalone tool workflows."""
+    last_error = None
+    for attempt in range(attempts):
+        try:
+            return model.invoke(prompt)
+        except Exception as exc:
+            last_error = exc
+            message = str(exc).lower()
+            transient = any(token in message for token in ("timeout", "timed out", "408", "429", "502", "503", "504"))
+            if not transient or attempt + 1 >= attempts:
+                break
+            time.sleep(1)
+    raise RuntimeError(f"Model request failed after retries: {last_error}") from last_error
 
 
 # ==================================================
