@@ -77,6 +77,15 @@ class UploadSizeLimitMiddleware:
 
 
 app = FastAPI(title="Resume Intelligence Studio")
+
+from fastapi.responses import FileResponse
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    favicon_path = Path("static/favicon.ico")
+    if favicon_path.is_file():
+        return FileResponse(favicon_path)
+    return Response(status_code=204)
 app.add_middleware(UploadSizeLimitMiddleware, max_bytes=MAX_UPLOAD_BYTES + 1024 * 1024)
 
 
