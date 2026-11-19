@@ -1,0 +1,14 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+python-dotenv>=1.0,<2
+langchain>=0.3,<1
+langchain-core>=0.3,<1
+langgraph>=0.2,<1
+langchain-cloudflare>=0.1
+tavily-python>=0.5
+ddgs>=9,<10
+python-docx>=1.1
+pypdf>=5
+reportlab>=4
+httpx>=0.27
+python-multipart>=0.0.9
