@@ -489,7 +489,7 @@ def _invoke_model_with_retry(prompt: str, max_attempts: int = 2):
     if fallback_model is not None:
         candidates.append(("fallback", FALLBACK_MODEL_ID, fallback_model))
 
-    retryable_statuses = {429, 500, 502, 503, 504}
+    retryable_statuses = {408, 429, 500, 502, 503, 504}
     last_error = None
 
     for candidate_index, (role, model_id, chat_model) in enumerate(candidates):
@@ -1061,13 +1061,18 @@ Resume:
         logger.exception("Resume analysis failed")
         upstream_response = getattr(exc, "response", None)
         upstream_status = getattr(upstream_response, "status_code", None)
-        if upstream_status in {429, 500, 502, 503, 504}:
+        if upstream_status in {408, 429, 500, 502, 503, 504}:
             detail = (
                 f"Cloudflare Workers AI models {PRIMARY_MODEL_ID} and "
                 f"{FALLBACK_MODEL_ID or 'no fallback'} are temporarily unavailable "
                 f"(last upstream HTTP {upstream_status}). Please retry later."
             )
-            if upstream_status == 429:
+            if upstream_status == 408:
+                detail += (
+                    " The provider timed out (Cloudflare AI error 3046); "
+                    "the app now retries and switches to the fallback model."
+                )
+            elif upstream_status == 429:
                 detail += " The provider is rate-limiting this account or model."
             raise HTTPException(
                 status_code=503,
