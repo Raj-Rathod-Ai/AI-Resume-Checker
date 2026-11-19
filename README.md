@@ -157,9 +157,9 @@ Each category is normalized to its allowed range. The displayed total is the sum
 
 - Maximum upload size defaults to 10 MB and can be changed with MAX_UPLOAD_MB.
 - At most eight active browser sessions are held in memory per process.
-- A session expires after 30 minutes of inactivity.
+- A session expires after two hours of inactivity by default. Set `SESSION_TTL_SECONDS` to change the timeout (minimum 60 seconds).
 - The web interface allows up to five analyses per browser session per day.
-- One Uvicorn worker/process is required for consistent session state because the session store is not shared between processes.
+- Run one Uvicorn worker and one application instance unless session state is moved to shared storage. Multiple workers or instances have separate in-memory session stores and can return `401` on downloads or email when a request reaches a process without the original report.
 
 ## LangGraph command-line workflow
 
